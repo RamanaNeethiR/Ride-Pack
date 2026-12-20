@@ -33,11 +33,15 @@ export const SocialScreen: React.FC = () => {
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
               <span>Community</span>
-              {!cloudSyncEnabled && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 normal-case tracking-normal font-bold text-[9px]">
-                  Demo Feed
-                </span>
-              )}
+              <span
+                className={`px-1.5 py-0.5 rounded normal-case tracking-normal font-bold text-[9px] ${
+                  cloudSyncEnabled
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-slate-500/20 text-slate-300'
+                }`}
+              >
+                {cloudSyncEnabled ? 'Live Sync' : 'Local Only'}
+              </span>
             </div>
             <h1 className="text-xl font-extrabold tracking-tight">Social &amp; Clubs</h1>
           </div>
@@ -81,7 +85,17 @@ export const SocialScreen: React.FC = () => {
               <Plus className="w-4 h-4" /> Start a Riding Club
             </button>
 
-            {clubs.map((club) => (
+            {clubs.length === 0 ? (
+              <div className="rp-card rounded-3xl p-6 text-center space-y-2">
+                <Users className="w-9 h-9 mx-auto text-orange-400" />
+                <div className="text-sm font-extrabold">No riding clubs yet</div>
+                <p className="text-xs rp-muted">
+                  {cloudSyncEnabled
+                    ? 'Start the first riding club — it will sync live to all RidePack riders.'
+                    : 'Start a club locally, or connect Supabase keys to share clubs across phones.'}
+                </p>
+              </div>
+            ) : clubs.map((club) => (
               <article key={club.id} className="rp-card rounded-3xl p-4 space-y-2.5 shadow-sm">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-3 min-w-0">
@@ -182,7 +196,17 @@ export const SocialScreen: React.FC = () => {
               </div>
             </form>
 
-            {posts.map((post) => (
+            {posts.length === 0 ? (
+              <div className="rp-card rounded-3xl p-6 text-center space-y-2">
+                <MessageCircle className="w-9 h-9 mx-auto text-orange-400" />
+                <div className="text-sm font-extrabold">No community posts yet</div>
+                <p className="text-xs rp-muted">
+                  {cloudSyncEnabled
+                    ? 'Share a road condition tip or scenic spot with all riders!'
+                    : 'Create your first post above. Connect Supabase keys to sync posts across phones.'}
+                </p>
+              </div>
+            ) : posts.map((post) => (
               <article key={post.id} className="rp-card rounded-3xl overflow-hidden shadow-sm">
                 <div
                   className="h-1.5 w-full"

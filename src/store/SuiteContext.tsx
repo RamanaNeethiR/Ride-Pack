@@ -17,11 +17,24 @@ import type {
   TurnStep,
   WeatherInfo,
 } from '../types';
+import {
+  fetchClubMessagesFromCloud,
+  fetchClubsFromCloud,
+  fetchPostsFromCloud,
+  fetchPublicRidesFromCloud,
+  insertClubMessageToCloud,
+  insertPostToCloud,
+  isCloudSyncConfigured,
+  updateClubInCloud,
+  updatePostLikesInCloud,
+  upsertClubToCloud,
+  upsertPublicRideToCloud,
+} from '../services/supabase';
 import { fetchTurnByTurnSteps, fetchWeatherAhead } from '../utils/routing';
 import { generateMotoCode } from '../utils/safe';
 import { useTrip } from './TripContext';
 
-const SUITE_KEY = 'ridepack_suite_v2';
+const SUITE_KEY = 'ridepack_suite_v3';
 
 interface EndedRideSummary {
   rideName: string;
@@ -81,6 +94,7 @@ interface SuiteContextValue extends SuitePersisted {
   selectedClubId: string | null;
   setSelectedClubId: (id: string | null) => void;
   sendClubMessage: (clubId: string, text: string) => void;
+  refreshCommunityFromCloud: () => Promise<void>;
   dropSharedPin: (kind: SharedPin['kind'], label: string, lat: number, lng: number) => void;
   broadcastHazard: (kind: HazardAlert['kind'], label: string) => void;
   sendSosAlert: () => void;
@@ -336,6 +350,74 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setActiveScreen('ride');
   }, [setActiveScreen]);
 
+  // Sync community data (clubs, posts, public rides) from Supabase when configured
+  const refreshCommunityFromCloud = useCallback(async () => {
+    if (!isCloudSyncConfigured()) return;
+    const [cloudClubs, cloudPosts, cloudPublicRides] = await Promise.all([
+      fetchClubsFromCloud(),
+      fetchPostsFromCloud(),
+      fetchPublicRidesFromCloud(),
+    ]);
+    setPersisted((p) => {
+      const joinedMap = new Map(p.clubs.map((c) => [c.id, { joined: c.joined, reminderEnabled: c.reminderEnabled }]));
+      const likedMap = new Set(p.posts.filter((x) => x.likedByMe).map((x) => x.id));
+      return {
+        ...p,
+        clubs: cloudClubs
+          ? cloudClubs.map((c) => ({
+              ...c,
+              joined: joinedMap.get(c.id)?.joined ?? false,
+              reminderEnabled: joinedMap.get(c.id)?.reminderEnabled ?? false,
+            }))
+          : p.clubs,
+        posts: cloudPosts
+          ? cloudPosts.map((post) => ({
+              ...post,
+              likedByMe: likedMap.has(post.id),
+            }))
+          : p.posts,
+        publicRides: cloudPublicRides ?? p.publicRides,
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isCloudSyncConfigured()) return;
+    refreshCommunityFromCloud().catch(() => {});
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+        refreshCommunityFromCloud().catch(() => {});
+      }
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [refreshCommunityFromCloud]);
+
+  // Pull selected club chat history from Supabase when opening a club thread
+  useEffect(() => {
+    if (!selectedClubId || !isCloudSyncConfigured()) return;
+    let cancelled = false;
+    fetchClubMessagesFromCloud(selectedClubId)
+      .then((rows) => {
+        if (cancelled || !rows) return;
+        setPersisted((p) => ({
+          ...p,
+          clubChats: {
+            ...p.clubChats,
+            [selectedClubId]: rows.map((r) => ({
+              id: r.id,
+              senderName: r.senderName,
+              text: r.text,
+              timestamp: r.timestamp,
+            })),
+          },
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedClubId]);
+
   const hostPublicRide = useCallback(
     (rideName: string, startName: string, endName: string, lat: number, lng: number, distanceKm: number, code: string) => {
       const pub: PublicRide = {
@@ -356,6 +438,7 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         tags: ['Public', 'Live Map'],
       };
       setPersisted((p) => ({ ...p, publicRides: [pub, ...p.publicRides] }));
+      upsertPublicRideToCloud(pub).catch(() => {});
     },
     [currentUser.name, persisted.username, userProfile?.name]
   );
@@ -391,6 +474,7 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         text: trimmed,
         timestamp: new Date().toISOString(),
       };
+      const lastLine = `${msg.senderName}: ${trimmed}`;
       setPersisted((p) => ({
         ...p,
         clubChats: {
@@ -398,9 +482,11 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           [clubId]: [...(p.clubChats[clubId] ?? []), msg],
         },
         clubs: p.clubs.map((c) =>
-          c.id === clubId ? { ...c, lastMessage: `${msg.senderName}: ${trimmed}` } : c
+          c.id === clubId ? { ...c, lastMessage: lastLine } : c
         ),
       }));
+      insertClubMessageToCloud({ ...msg, clubId }).catch(() => {});
+      updateClubInCloud(clubId, { lastMessage: lastLine }).catch(() => {});
     },
     [currentUser.name, userProfile?.name]
   );
@@ -484,14 +570,15 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const toggleJoinClub = useCallback(
     (clubId: string) => {
-      setPersisted((p) => ({
-        ...p,
-        clubs: p.clubs.map((c) =>
-          c.id === clubId
-            ? { ...c, joined: !c.joined, memberCount: c.joined ? c.memberCount - 1 : c.memberCount + 1 }
-            : c
-        ),
-      }));
+      setPersisted((p) => {
+        const nextClubs = p.clubs.map((c) => {
+          if (c.id !== clubId) return c;
+          const nextCount = c.joined ? Math.max(0, c.memberCount - 1) : c.memberCount + 1;
+          updateClubInCloud(clubId, { memberCount: nextCount }).catch(() => {});
+          return { ...c, joined: !c.joined, memberCount: nextCount };
+        });
+        return { ...p, clubs: nextClubs };
+      });
       pushToast('Club membership updated', 'success');
     },
     [pushToast]
@@ -525,6 +612,7 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         lastMessage: `${currentUser.name}: Welcome to ${name.trim()}!`,
       };
       setPersisted((p) => ({ ...p, clubs: [club, ...p.clubs] }));
+      upsertClubToCloud(club).catch(() => {});
       pushToast(`Club "${club.name}" created!`, 'success');
     },
     [currentUser.name, pushToast]
@@ -548,6 +636,7 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         accentTo: '#ea580c',
       };
       setPersisted((p) => ({ ...p, posts: [post, ...p.posts] }));
+      insertPostToCloud(post).catch(() => {});
       pushToast('Posted to RidePack community!', 'success');
     },
     [currentUser.name, persisted.username, pushToast, userProfile?.avatarEmoji, userProfile?.name]
@@ -556,15 +645,16 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const toggleLikePost = useCallback((postId: string) => {
     setPersisted((p) => ({
       ...p,
-      posts: p.posts.map((post) =>
-        post.id === postId
-          ? {
-              ...post,
-              likedByMe: !post.likedByMe,
-              likes: post.likedByMe ? Math.max(0, post.likes - 1) : post.likes + 1,
-            }
-          : post
-      ),
+      posts: p.posts.map((post) => {
+        if (post.id !== postId) return post;
+        const nextLikes = post.likedByMe ? Math.max(0, post.likes - 1) : post.likes + 1;
+        updatePostLikesInCloud(postId, nextLikes).catch(() => {});
+        return {
+          ...post,
+          likedByMe: !post.likedByMe,
+          likes: nextLikes,
+        };
+      }),
     }));
   }, []);
 
@@ -601,6 +691,7 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         selectedClubId,
         setSelectedClubId,
         sendClubMessage,
+        refreshCommunityFromCloud,
         dropSharedPin,
         broadcastHazard,
         sendSosAlert,

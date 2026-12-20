@@ -89,11 +89,15 @@ export const DiscoverScreen: React.FC = () => {
           <div>
             <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
               <span>Public Convoys</span>
-              {!cloudSyncEnabled && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 normal-case tracking-normal font-bold text-[9px]">
-                  Demo
-                </span>
-              )}
+              <span
+                className={`px-1.5 py-0.5 rounded normal-case tracking-normal font-bold text-[9px] ${
+                  cloudSyncEnabled
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-slate-500/20 text-slate-300'
+                }`}
+              >
+                {cloudSyncEnabled ? 'Live Sync' : 'Local Only'}
+              </span>
             </div>
             <h1 className="text-xl font-extrabold tracking-tight">Discover Rides</h1>
           </div>
@@ -156,8 +160,14 @@ export const DiscoverScreen: React.FC = () => {
         {filteredRides.length === 0 ? (
           <div className="rp-card rounded-3xl p-6 text-center space-y-2">
             <Globe className="w-9 h-9 mx-auto text-orange-400" />
-            <div className="text-sm font-bold">No public rides within {radiusKm} km</div>
-            <p className="text-xs rp-muted">Try increasing the radius, switching to &ldquo;All&rdquo;, or host one yourself!</p>
+            <div className="text-sm font-bold">
+              {publicRides.length === 0 ? 'No public rides posted yet' : `No public rides within ${radiusKm} km`}
+            </div>
+            <p className="text-xs rp-muted">
+              {publicRides.length === 0
+                ? 'Tap "Host a public ride" above to list the first convoy on this map.'
+                : 'Try increasing the radius, switching to "All", or host one yourself!'}
+            </p>
           </div>
         ) : (
           filteredRides.map(({ ride, distFromMeKm }) => (

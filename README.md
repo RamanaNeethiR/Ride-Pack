@@ -20,21 +20,12 @@ npm run dev
 
 ## Optional Multi-Phone Cloud Sync (Supabase)
 
-To enable real cross-phone live GPS, chat, shared expenses, and Join-by-Code:
+To enable real cross-phone sync for **trips, riding clubs, community posts, club group chats, and Discover public rides**:
 
 1. Create a free project at [supabase.com](https://supabase.com).
-2. Run this SQL in the Supabase SQL editor:
-   ```sql
-   create table if not exists public.trips (
-     join_code text primary key,
-     trip_data jsonb not null,
-     updated_at timestamptz not null default now()
-   );
-   alter table public.trips enable row level security;
-   create policy "Allow public read/write trips by code"
-     on public.trips for all using (true) with check (true);
-   ```
-3. Copy `.env.example` to `.env` and fill `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (or add them as GitHub Actions secrets).
+2. Open the **SQL Editor**, paste and run **[supabase/schema.sql](supabase/schema.sql)** (creates `trips`, `clubs`, `posts`, `club_messages`, and `public_rides` with RLS policies and indexes).
+3. Copy `.env.example` to `.env` and fill `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (or add both as GitHub Actions secrets for APK/IPA builds).
+4. Without Supabase keys, RidePack starts completely fresh and stores everything locally on your device (`Local Only`).
 
 *(For production SMS OTP & Google OAuth, wire up Supabase Auth or Firebase Auth.)*
 

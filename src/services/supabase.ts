@@ -1,35 +1,71 @@
-import type { TripState } from '../types';
+import type { PublicRide, RidingClub, SocialPost, TripState } from '../types';
 
 /**
  * Optional zero-dependency Supabase REST cloud sync adapter.
  * When VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are configured in .env,
- * trips automatically sync across multiple phones by 6-character join_code.
- * When unconfigured, RidePack works seamlessly offline/locally.
+ * trips, clubs, posts, club messages, and public rides sync across phones.
+ * Run `supabase/schema.sql` once in your Supabase SQL Editor to create all tables.
+ * When unconfigured, RidePack works cleanly offline/locally.
  */
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
+export interface CloudClubMessage {
+  id: string;
+  clubId: string;
+  senderName: string;
+  text: string;
+  timestamp: string;
+}
+
 export function isCloudSyncConfigured(): boolean {
   return Boolean(SUPABASE_URL?.trim() && SUPABASE_ANON_KEY?.trim());
 }
 
-function getHeaders(): HeadersInit {
+function getBaseUrl(): string {
+  return (SUPABASE_URL || '').replace(/\/$/, '');
+}
+
+function getReadHeaders(): HeadersInit {
+  return {
+    apikey: SUPABASE_ANON_KEY || '',
+    Authorization: `Bearer ${SUPABASE_ANON_KEY || ''}`,
+    Accept: 'application/json',
+  };
+}
+
+function getWriteHeaders(prefer = 'resolution=merge-duplicates,return=minimal'): HeadersInit {
   return {
     apikey: SUPABASE_ANON_KEY || '',
     Authorization: `Bearer ${SUPABASE_ANON_KEY || ''}`,
     'Content-Type': 'application/json',
-    Prefer: 'resolution=merge-duplicates,return=minimal',
+    Prefer: prefer,
   };
 }
+
+function formatRelativeLabel(iso: string): string {
+  const diffSec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'Yesterday';
+  return `${days}d ago`;
+}
+
+// ---------------------------------------------------------------------------
+// 1. TRIPS
+// ---------------------------------------------------------------------------
 
 export async function pushTripToCloud(trip: TripState): Promise<boolean> {
   if (!isCloudSyncConfigured() || !trip.joinCode) return false;
   try {
-    const base = (SUPABASE_URL || '').replace(/\/$/, '');
-    const res = await fetch(`${base}/rest/v1/trips?on_conflict=join_code`, {
+    const res = await fetch(`${getBaseUrl()}/rest/v1/trips?on_conflict=join_code`, {
       method: 'POST',
-      headers: getHeaders(),
+      headers: getWriteHeaders(),
       body: JSON.stringify({
         join_code: trip.joinCode.toUpperCase(),
         trip_data: trip,
@@ -46,21 +82,329 @@ export async function pullTripFromCloud(joinCode: string): Promise<TripState | n
   if (!isCloudSyncConfigured()) return null;
   try {
     const code = joinCode.trim().toUpperCase();
-    const base = (SUPABASE_URL || '').replace(/\/$/, '');
     const res = await fetch(
-      `${base}/rest/v1/trips?join_code=eq.${encodeURIComponent(code)}&select=trip_data&limit=1`,
-      {
-        headers: {
-          apikey: SUPABASE_ANON_KEY || '',
-          Authorization: `Bearer ${SUPABASE_ANON_KEY || ''}`,
-          Accept: 'application/json',
-        },
-      }
+      `${getBaseUrl()}/rest/v1/trips?join_code=eq.${encodeURIComponent(code)}&select=trip_data&limit=1`,
+      { headers: getReadHeaders() }
     );
     if (!res.ok) return null;
     const rows = (await res.json()) as Array<{ trip_data: TripState }>;
     return rows[0]?.trip_data ?? null;
   } catch {
     return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. RIDING CLUBS
+// ---------------------------------------------------------------------------
+
+interface ClubRow {
+  id: string;
+  name: string;
+  city: string;
+  member_count: number;
+  weekly_ride_day: string;
+  description: string;
+  accent: string;
+  last_message: string;
+}
+
+export async function fetchClubsFromCloud(): Promise<RidingClub[] | null> {
+  if (!isCloudSyncConfigured()) return null;
+  try {
+    const res = await fetch(
+      `${getBaseUrl()}/rest/v1/clubs?select=*&order=created_at.desc&limit=100`,
+      { headers: getReadHeaders() }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as ClubRow[];
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      city: r.city,
+      memberCount: r.member_count,
+      weeklyRideDay: r.weekly_ride_day,
+      reminderEnabled: false,
+      joined: false,
+      description: r.description,
+      accent: r.accent,
+      lastMessage: r.last_message,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertClubToCloud(club: RidingClub): Promise<boolean> {
+  if (!isCloudSyncConfigured()) return false;
+  try {
+    const res = await fetch(`${getBaseUrl()}/rest/v1/clubs?on_conflict=id`, {
+      method: 'POST',
+      headers: getWriteHeaders(),
+      body: JSON.stringify({
+        id: club.id,
+        name: club.name,
+        city: club.city,
+        member_count: club.memberCount,
+        weekly_ride_day: club.weeklyRideDay,
+        description: club.description,
+        accent: club.accent,
+        last_message: club.lastMessage,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function updateClubInCloud(
+  clubId: string,
+  patch: Partial<{ memberCount: number; lastMessage: string }>
+): Promise<boolean> {
+  if (!isCloudSyncConfigured()) return false;
+  const body: Record<string, unknown> = {};
+  if (patch.memberCount !== undefined) body.member_count = Math.max(0, patch.memberCount);
+  if (patch.lastMessage !== undefined) body.last_message = patch.lastMessage;
+  if (Object.keys(body).length === 0) return false;
+  try {
+    const res = await fetch(
+      `${getBaseUrl()}/rest/v1/clubs?id=eq.${encodeURIComponent(clubId)}`,
+      {
+        method: 'PATCH',
+        headers: getWriteHeaders('return=minimal'),
+        body: JSON.stringify(body),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. COMMUNITY POSTS
+// ---------------------------------------------------------------------------
+
+interface PostRow {
+  id: string;
+  author_name: string;
+  author_username: string;
+  author_emoji: string;
+  text: string;
+  route_tag: string | null;
+  distance_km: number | null;
+  likes: number;
+  comments: number;
+  accent_from: string;
+  accent_to: string;
+  created_at: string;
+}
+
+export async function fetchPostsFromCloud(): Promise<SocialPost[] | null> {
+  if (!isCloudSyncConfigured()) return null;
+  try {
+    const res = await fetch(
+      `${getBaseUrl()}/rest/v1/posts?select=*&order=created_at.desc&limit=100`,
+      { headers: getReadHeaders() }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as PostRow[];
+    return rows.map((r) => ({
+      id: r.id,
+      authorName: r.author_name,
+      authorUsername: r.author_username,
+      authorEmoji: r.author_emoji,
+      createdAt: formatRelativeLabel(r.created_at),
+      text: r.text,
+      routeTag: r.route_tag ?? undefined,
+      distanceKm: r.distance_km ?? undefined,
+      likes: r.likes,
+      likedByMe: false,
+      comments: r.comments,
+      accentFrom: r.accent_from,
+      accentTo: r.accent_to,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function insertPostToCloud(post: SocialPost): Promise<boolean> {
+  if (!isCloudSyncConfigured()) return false;
+  try {
+    const res = await fetch(`${getBaseUrl()}/rest/v1/posts?on_conflict=id`, {
+      method: 'POST',
+      headers: getWriteHeaders(),
+      body: JSON.stringify({
+        id: post.id,
+        author_name: post.authorName,
+        author_username: post.authorUsername,
+        author_emoji: post.authorEmoji,
+        text: post.text,
+        route_tag: post.routeTag ?? null,
+        distance_km: post.distanceKm ?? null,
+        likes: post.likes,
+        comments: post.comments,
+        accent_from: post.accentFrom,
+        accent_to: post.accentTo,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function updatePostLikesInCloud(postId: string, likes: number): Promise<boolean> {
+  if (!isCloudSyncConfigured()) return false;
+  try {
+    const res = await fetch(
+      `${getBaseUrl()}/rest/v1/posts?id=eq.${encodeURIComponent(postId)}`,
+      {
+        method: 'PATCH',
+        headers: getWriteHeaders('return=minimal'),
+        body: JSON.stringify({ likes: Math.max(0, likes) }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4. CLUB MESSAGES
+// ---------------------------------------------------------------------------
+
+interface ClubMsgRow {
+  id: string;
+  club_id: string;
+  sender_name: string;
+  text: string;
+  created_at: string;
+}
+
+export async function fetchClubMessagesFromCloud(clubId: string): Promise<CloudClubMessage[] | null> {
+  if (!isCloudSyncConfigured()) return null;
+  try {
+    const res = await fetch(
+      `${getBaseUrl()}/rest/v1/club_messages?club_id=eq.${encodeURIComponent(clubId)}&select=*&order=created_at.asc&limit=100`,
+      { headers: getReadHeaders() }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as ClubMsgRow[];
+    return rows.map((r) => ({
+      id: r.id,
+      clubId: r.club_id,
+      senderName: r.sender_name,
+      text: r.text,
+      timestamp: r.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function insertClubMessageToCloud(msg: CloudClubMessage): Promise<boolean> {
+  if (!isCloudSyncConfigured()) return false;
+  try {
+    const res = await fetch(`${getBaseUrl()}/rest/v1/club_messages?on_conflict=id`, {
+      method: 'POST',
+      headers: getWriteHeaders(),
+      body: JSON.stringify({
+        id: msg.id,
+        club_id: msg.clubId,
+        sender_name: msg.senderName,
+        text: msg.text,
+        created_at: msg.timestamp,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5. PUBLIC RIDES (DISCOVER MAP)
+// ---------------------------------------------------------------------------
+
+interface PublicRideRow {
+  id: string;
+  code: string;
+  name: string;
+  leader_name: string;
+  leader_username: string;
+  start_name: string;
+  end_name: string;
+  lat: number;
+  lng: number;
+  distance_km: number;
+  rider_count: number;
+  max_riders: number;
+  when_bucket: PublicRide['when'];
+  time_label: string;
+  tags: string[];
+}
+
+export async function fetchPublicRidesFromCloud(): Promise<PublicRide[] | null> {
+  if (!isCloudSyncConfigured()) return null;
+  try {
+    const res = await fetch(
+      `${getBaseUrl()}/rest/v1/public_rides?select=*&order=created_at.desc&limit=100`,
+      { headers: getReadHeaders() }
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json()) as PublicRideRow[];
+    return rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      name: r.name,
+      leaderName: r.leader_name,
+      leaderUsername: r.leader_username,
+      startName: r.start_name,
+      endName: r.end_name,
+      lat: r.lat,
+      lng: r.lng,
+      distanceKm: r.distance_km,
+      riderCount: r.rider_count,
+      maxRiders: r.max_riders,
+      when: r.when_bucket,
+      timeLabel: r.time_label,
+      tags: Array.isArray(r.tags) ? r.tags : [],
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertPublicRideToCloud(ride: PublicRide): Promise<boolean> {
+  if (!isCloudSyncConfigured()) return false;
+  try {
+    const res = await fetch(`${getBaseUrl()}/rest/v1/public_rides?on_conflict=id`, {
+      method: 'POST',
+      headers: getWriteHeaders(),
+      body: JSON.stringify({
+        id: ride.id,
+        code: ride.code,
+        name: ride.name,
+        leader_name: ride.leaderName,
+        leader_username: ride.leaderUsername,
+        start_name: ride.startName,
+        end_name: ride.endName,
+        lat: ride.lat,
+        lng: ride.lng,
+        distance_km: ride.distanceKm,
+        rider_count: ride.riderCount,
+        max_riders: ride.maxRiders,
+        when_bucket: ride.when,
+        time_label: ride.timeLabel,
+        tags: ride.tags,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }

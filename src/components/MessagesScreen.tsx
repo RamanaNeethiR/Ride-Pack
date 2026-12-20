@@ -208,7 +208,12 @@ export const MessagesScreen: React.FC = () => {
         </>
       ) : (
         <main className="flex-1 overflow-y-auto thin-scroll px-4 py-3 space-y-2.5">
-          {clubs.map((club) => (
+          {clubs.length === 0 ? (
+            <div className="rp-card rounded-3xl p-6 text-center space-y-1.5">
+              <div className="text-sm font-extrabold">No clubs yet</div>
+              <p className="text-xs rp-muted">Start or join a riding club in the Social tab to chat here.</p>
+            </div>
+          ) : clubs.map((club) => (
             <button
               key={club.id}
               onClick={() => setSelectedClubId(club.id)}
