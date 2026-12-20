@@ -38,7 +38,7 @@ export const LoginScreen: React.FC = () => {
 
   // Step 1: Verify identity FIRST; Step 2: Rider profile & optional photo/emoji
   const [step, setStep] = useState<1 | 2>(1);
-  const [method, setMethod] = useState<'phone' | 'gmail'>('phone');
+  const [method, setMethod] = useState<'phone' | 'gmail'>('gmail');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -131,20 +131,20 @@ export const LoginScreen: React.FC = () => {
       }
     } else {
       const cleanEmail = email.trim().toLowerCase();
-      if (!/^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(cleanEmail)) {
-        setError('Please enter a valid Gmail address (ending with @gmail.com).');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setError('Please enter a valid email address (e.g., yourname@gmail.com).');
         return;
       }
     }
 
     if (isLiveAuth) {
       // Free mode fallback: when cellular SMS gateway isn't enabled in Supabase,
-      // send the real verification email to the rider's linked Gmail while keeping their phone number!
+      // send the real verification email to the rider's linked email while keeping their phone number!
       const useFreeEmailForPhone = method === 'phone' && providers && !providers.phone;
       if (useFreeEmailForPhone) {
         const cleanLinkEmail = linkEmailForPhone.trim().toLowerCase();
-        if (!/^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(cleanLinkEmail)) {
-          setError('Cellular SMS OTP requires a paid carrier. Enter your Gmail below for free verification (your mobile number stays saved on your profile).');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanLinkEmail)) {
+          setError('Please enter your email address above to receive your free sign-in link.');
           return;
         }
       }
@@ -549,7 +549,10 @@ export const LoginScreen: React.FC = () => {
                 </>
               ) : !otpSent ? (
                 <>
-                  Send Verification Code <ArrowRight className="w-5 h-5" />
+                  {isLiveAuth && (method === 'gmail' || (providers && !providers.phone))
+                    ? 'Send Free Sign-In Link'
+                    : 'Send Verification Code'}{' '}
+                  <ArrowRight className="w-5 h-5" />
                 </>
               ) : (
                 <>
