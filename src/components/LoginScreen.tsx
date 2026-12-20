@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
+  Camera,
   CheckCircle2,
   KeyRound,
   Mail,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useTrip } from '../store/TripContext';
 import type { VehicleType } from '../types';
+import { MemberAvatar, RIDER_EMOJIS, resizeImageToAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 function generateDemoOtp(): string {
@@ -22,37 +25,48 @@ function generateDemoOtp(): string {
 export const LoginScreen: React.FC = () => {
   const { signIn, isDark, toggleDarkMode, pushToast } = useTrip();
 
+  // Step 1: Verify identity FIRST; Step 2: Rider profile & optional photo/emoji
+  const [step, setStep] = useState<1 | 2>(1);
   const [method, setMethod] = useState<'phone' | 'gmail'>('phone');
-  const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [generatedOtp, setGeneratedOtp] = useState('');
   const [otpInput, setOtpInput] = useState('');
+  const [isVerified, setIsVerified] = useState(false);
 
+  // Step 2 profile details
+  const [name, setName] = useState('');
+  const [avatarPhoto, setAvatarPhoto] = useState<string | undefined>(undefined);
+  const [avatarEmoji, setAvatarEmoji] = useState<string | undefined>('🏍️');
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [vehicleType, setVehicleType] = useState<VehicleType>('bike');
   const [vehicleName, setVehicleName] = useState('');
   const [error, setError] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const switchMethod = (next: 'phone' | 'gmail') => {
     setMethod(next);
     setError('');
     setOtpSent(false);
     setOtpInput('');
+    setIsVerified(false);
   };
 
-  const handleSendOtp = () => {
+  const handleSendCode = () => {
     setError('');
-    if (!name.trim()) {
-      setError('Enter your full name first.');
-      return;
-    }
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length < 10) {
-      setError('Enter a valid 10-digit mobile number.');
-      return;
+    if (method === 'phone') {
+      if (phone.replace(/\D/g, '').length < 10) {
+        setError('Please enter a valid 10-digit mobile number.');
+        return;
+      }
+    } else {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!/^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(cleanEmail)) {
+        setError('Please enter a valid Gmail address (ending with @gmail.com).');
+        return;
+      }
     }
     const code = generateDemoOtp();
     setGeneratedOtp(code);
@@ -61,58 +75,60 @@ export const LoginScreen: React.FC = () => {
     pushToast(`Verification code sent: ${code} (demo mode)`, 'info');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleVerify = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!otpSent) {
+      handleSendCode();
+      return;
+    }
+    if (otpInput.trim() !== generatedOtp) {
+      setError('Incorrect 6-digit code. Please enter the verification code shown above.');
+      return;
+    }
+    setIsVerified(true);
+    setStep(2);
+    pushToast(
+      method === 'phone' ? 'Phone number verified!' : 'Gmail account verified!',
+      'success'
+    );
+  };
 
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const resized = await resizeImageToAvatar(file);
+      setAvatarPhoto(resized);
+      setAvatarEmoji(undefined);
+      pushToast('Photo added!', 'success');
+    } catch {
+      pushToast('Could not read that image file', 'warning');
+    }
+    e.target.value = '';
+  };
+
+  const handleFinishProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!isVerified) {
+      setStep(1);
+      setError('Please verify your phone number or Gmail first.');
+      return;
+    }
     if (!name.trim()) {
-      setError('Full name is required to continue.');
-      return;
-    }
-
-    if (method === 'phone') {
-      const digits = phone.replace(/\D/g, '');
-      if (digits.length < 10) {
-        setError('Please enter a valid 10-digit mobile number.');
-        return;
-      }
-      if (!otpSent) {
-        handleSendOtp();
-        return;
-      }
-      if (otpInput.trim() !== generatedOtp) {
-        setError('Incorrect verification code. Enter the 6-digit code shown above.');
-        return;
-      }
-      signIn({
-        name: name.trim(),
-        authMethod: 'phone',
-        verified: true,
-        phone: phone.trim(),
-        email: email.trim() || undefined,
-        emergencyContactName: emergencyName.trim() || undefined,
-        emergencyContactPhone: emergencyPhone.trim() || undefined,
-        defaultVehicleType: vehicleType,
-        defaultVehicleName: vehicleName.trim() || undefined,
-        signedInAt: new Date().toISOString(),
-      });
-      return;
-    }
-
-    // Gmail sign-in
-    const cleanEmail = email.trim().toLowerCase();
-    const isGmail = /^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(cleanEmail);
-    if (!isGmail) {
-      setError('Please enter a valid Gmail address (ending with @gmail.com).');
+      setError('Please enter your full name.');
       return;
     }
 
     signIn({
       name: name.trim(),
-      authMethod: 'gmail',
+      authMethod: method,
       verified: true,
-      email: cleanEmail,
-      phone: phone.trim() || undefined,
+      phone: method === 'phone' ? phone.trim() : phone.trim() || undefined,
+      email: method === 'gmail' ? email.trim().toLowerCase() : email.trim() || undefined,
+      avatarPhoto,
+      avatarEmoji,
       emergencyContactName: emergencyName.trim() || undefined,
       emergencyContactPhone: emergencyPhone.trim() || undefined,
       defaultVehicleType: vehicleType,
@@ -124,7 +140,7 @@ export const LoginScreen: React.FC = () => {
   return (
     <div className="h-full flex flex-col rp-surface">
       {/* Top Hero Header */}
-      <header className="relative shrink-0 px-5 pt-safe pb-5 bg-gradient-to-br from-orange-500 via-orange-500 to-amber-600 text-white overflow-hidden">
+      <header className="relative shrink-0 px-5 pt-safe pb-4 bg-gradient-to-br from-orange-500 via-orange-500 to-amber-600 text-white overflow-hidden">
         <svg
           viewBox="0 0 400 160"
           preserveAspectRatio="none"
@@ -138,13 +154,13 @@ export const LoginScreen: React.FC = () => {
 
         <div className="relative z-10 flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-white text-orange-600 flex items-center justify-center shadow-lg">
-              <Navigation className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-2xl bg-white text-orange-600 flex items-center justify-center shadow-lg">
+              <Navigation className="w-5.5 h-5.5" />
             </div>
             <div>
-              <h1 className="text-2xl font-extrabold tracking-tight leading-none">RidePack</h1>
-              <p className="text-[12px] text-orange-50 font-medium mt-1">
-                Sign in required to access convoy maps
+              <h1 className="text-xl font-extrabold tracking-tight leading-none">RidePack</h1>
+              <p className="text-[11px] text-orange-50 font-semibold mt-1">
+                Step {step} of 2 • {step === 1 ? 'Verify Account First' : 'Your Rider Profile'}
               </p>
             </div>
           </div>
@@ -152,78 +168,70 @@ export const LoginScreen: React.FC = () => {
           <button
             type="button"
             onClick={toggleDarkMode}
-            className="w-11 h-11 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-sm flex items-center justify-center transition cursor-pointer shrink-0 border border-white/25"
+            className="w-10 h-10 rounded-full bg-white/18 hover:bg-white/28 backdrop-blur-sm flex items-center justify-center transition cursor-pointer shrink-0 border border-white/25"
             aria-label={isDark ? 'Switch to light mode' : 'Switch to night ride dark mode'}
           >
             {isDark ? <Sun className="w-4.5 h-4.5 text-amber-200" /> : <Moon className="w-4.5 h-4.5 text-white" />}
           </button>
         </div>
 
-        {/* Mandatory Sign-in Method Switcher */}
-        <div className="relative z-10 grid grid-cols-2 gap-1.5 bg-black/20 p-1 rounded-2xl mt-4">
-          <button
-            type="button"
-            onClick={() => switchMethod('phone')}
-            className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              method === 'phone' ? 'bg-white text-slate-900 shadow-sm' : 'text-white/90 hover:bg-white/10'
-            }`}
-          >
-            <Phone className="w-4 h-4" /> Phone Number
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMethod('gmail')}
-            className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              method === 'gmail' ? 'bg-white text-slate-900 shadow-sm' : 'text-white/90 hover:bg-white/10'
-            }`}
-          >
-            <Mail className="w-4 h-4" /> Gmail Account
-          </button>
+        {/* 2-Step Progress Indicator */}
+        <div className="relative z-10 grid grid-cols-2 gap-2 mt-3.5">
+          <div className="h-1.5 rounded-full bg-white" />
+          <div className={`h-1.5 rounded-full transition-all ${step === 2 ? 'bg-white' : 'bg-white/35'}`} />
         </div>
+
+        {step === 1 && (
+          <div className="relative z-10 grid grid-cols-2 gap-1.5 bg-black/20 p-1 rounded-2xl mt-3.5">
+            <button
+              type="button"
+              onClick={() => switchMethod('phone')}
+              className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                method === 'phone' ? 'bg-white text-slate-900 shadow-sm' : 'text-white/90 hover:bg-white/10'
+              }`}
+            >
+              <Phone className="w-4 h-4" /> Phone Number
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMethod('gmail')}
+              className={`min-h-[42px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                method === 'gmail' ? 'bg-white text-slate-900 shadow-sm' : 'text-white/90 hover:bg-white/10'
+              }`}
+            >
+              <Mail className="w-4 h-4" /> Gmail Account
+            </button>
+          </div>
+        )}
       </header>
 
-      {/* Scrollable Form */}
-      <form onSubmit={handleSubmit} noValidate className="flex-1 flex flex-col min-h-0">
-        <div className="flex-1 overflow-y-auto thin-scroll px-4 py-4 space-y-4">
-          {/* Mandatory Account Card */}
-          <section className="rp-card rounded-3xl p-4 space-y-3 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
-                {method === 'phone' ? 'Phone Sign-In (Required)' : 'Gmail Sign-In (Required)'}
-              </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/12 text-orange-700 dark:text-orange-300">
-                Mandatory
-              </span>
-            </div>
-
-            <div>
-              <label htmlFor="rp-name" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
-                Full Name *
-              </label>
-              <div className="relative">
-                <User className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="rp-name"
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g., Ramana"
-                  autoComplete="name"
-                  className="w-full min-h-[50px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
-                />
+      {step === 1 ? (
+        /* STEP 1: Verify Identity FIRST before showing profile setup */
+        <form onSubmit={handleVerify} noValidate className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 overflow-y-auto thin-scroll px-4 py-5 space-y-4">
+            <section className="rp-card rounded-3xl p-4 space-y-3.5 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                  {method === 'phone' ? 'Verify Mobile Number' : 'Verify Gmail Account'}
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/12 text-orange-700 dark:text-orange-300">
+                  Required
+                </span>
               </div>
-            </div>
 
-            {method === 'phone' ? (
-              <>
+              <p className="text-xs rp-muted leading-relaxed">
+                First verify your {method === 'phone' ? 'phone number' : 'Gmail address'}. After verification, you&apos;ll set up your name, optional photo or emoji, and vehicle details.
+              </p>
+
+              {method === 'phone' ? (
                 <div>
-                  <label htmlFor="rp-phone" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
+                  <label htmlFor="rp-verify-phone" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
                     Mobile Number *
                   </label>
                   <div className="relative">
                     <Phone className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
-                      id="rp-phone"
+                      id="rp-verify-phone"
                       type="tel"
                       value={phone}
                       onChange={(e) => {
@@ -232,170 +240,290 @@ export const LoginScreen: React.FC = () => {
                       }}
                       placeholder="+91 98450 00000"
                       autoComplete="tel"
-                      className="w-full min-h-[50px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold font-mono-num focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      className="w-full min-h-[52px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold font-mono-num focus:outline-none focus:ring-2 focus:ring-orange-500"
                     />
                   </div>
                 </div>
+              ) : (
+                <div>
+                  <label htmlFor="rp-verify-gmail" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
+                    Gmail Address *
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="rp-verify-gmail"
+                      type="email"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (otpSent) setOtpSent(false);
+                      }}
+                      placeholder="yourname@gmail.com"
+                      autoComplete="email"
+                      className="w-full min-h-[52px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                </div>
+              )}
 
-                {otpSent && (
-                  <div className="space-y-2.5 animate-fade-up pt-1">
-                    <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Verification Code Sent
-                        </div>
-                        <div className="text-[10px] rp-muted mt-0.5">
-                          Demo OTP (connect SMS provider for live OTP)
-                        </div>
-                      </div>
-                      <span className="font-mono-num text-base font-extrabold tracking-widest bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
-                        {generatedOtp}
-                      </span>
-                    </div>
-
+              {otpSent && (
+                <div className="space-y-3 animate-fade-up pt-1">
+                  <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
                     <div>
-                      <label htmlFor="rp-otp" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
-                        Enter 6-Digit Code *
-                      </label>
-                      <div className="relative">
-                        <KeyRound className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          id="rp-otp"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={otpInput}
-                          onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder="000000"
-                          className="w-full min-h-[50px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border font-mono-num text-lg font-extrabold tracking-[0.28em] focus:outline-none focus:ring-2 focus:ring-orange-500"
-                        />
+                      <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Code Sent
                       </div>
+                      <div className="text-[10px] rp-muted mt-0.5">
+                        Demo code (connect SMS/OAuth backend for live)
+                      </div>
+                    </div>
+                    <span className="font-mono-num text-base font-extrabold tracking-widest bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                      {generatedOtp}
+                    </span>
+                  </div>
+
+                  <div>
+                    <label htmlFor="rp-otp" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
+                      Enter 6-Digit Verification Code *
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="rp-otp"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={otpInput}
+                        onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="000000"
+                        className="w-full min-h-[52px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border font-mono-num text-xl font-extrabold tracking-[0.28em] focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      />
                     </div>
                   </div>
-                )}
-              </>
-            ) : (
+                </div>
+              )}
+            </section>
+
+            {error && (
+              <div className="rounded-2xl bg-red-500/12 border border-red-500/35 px-3.5 py-2.5 text-xs font-bold text-red-600 dark:text-red-400">
+                {error}
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 px-4 pt-3 pb-safe rp-card border-x-0 border-b-0 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
+            <button
+              type="submit"
+              className="min-h-[54px] w-full rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-[15px] font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25 cursor-pointer active:scale-[0.98] transition"
+            >
+              {!otpSent ? (
+                <>
+                  Send Verification Code <ArrowRight className="w-5 h-5" />
+                </>
+              ) : (
+                <>
+                  Verify &amp; Continue <CheckCircle2 className="w-5 h-5" />
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      ) : (
+        /* STEP 2: Profile details + Optional Photo Upload or Emoji picker */
+        <form onSubmit={handleFinishProfile} noValidate className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 overflow-y-auto thin-scroll px-4 py-4 space-y-4">
+            {/* Verified Identity Pill */}
+            <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="text-xs min-w-0">
+                  <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                    Verified via {method === 'phone' ? 'Phone' : 'Gmail'}
+                  </div>
+                  <div className="text-[11px] rp-muted truncate font-mono-num">
+                    {method === 'phone' ? phone : email}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="text-[11px] font-bold rp-secondary flex items-center gap-0.5 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Change
+              </button>
+            </div>
+
+            {/* Optional Photo or Emoji Avatar Card */}
+            <section className="rp-card rounded-3xl p-4 space-y-3 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider rp-muted">
+                  Photo or Emoji (Optional)
+                </span>
+                <span className="text-[10px] font-semibold rp-muted">Shown on map &amp; crew</span>
+              </div>
+
+              <div className="flex items-center gap-3.5">
+                <MemberAvatar
+                  member={{
+                    name: name || 'You',
+                    avatarInitials: (name || 'RP').slice(0, 2).toUpperCase(),
+                    avatarColor: '#f97316',
+                    avatarPhoto,
+                    avatarEmoji,
+                  }}
+                  sizeClass="w-16 h-16"
+                  textClass="text-lg"
+                />
+                <div className="flex-1 space-y-1.5">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className="min-h-[44px] w-full px-3 rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:border-orange-400 transition"
+                  >
+                    <Camera className="w-4 h-4 text-orange-500" />
+                    {avatarPhoto ? 'Change Photo' : 'Upload Photo'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {RIDER_EMOJIS.slice(0, 10).map((em) => {
+                  const selected = avatarEmoji === em && !avatarPhoto;
+                  return (
+                    <button
+                      type="button"
+                      key={em}
+                      onClick={() => {
+                        setAvatarEmoji(em);
+                        setAvatarPhoto(undefined);
+                      }}
+                      className={`shrink-0 w-11 h-11 rounded-xl text-xl flex items-center justify-center border transition cursor-pointer ${
+                        selected
+                          ? 'border-orange-500 bg-orange-500/15 scale-105'
+                          : 'rp-border rp-subtle'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Name */}
+            <section className="rp-card rounded-3xl p-4 space-y-3 shadow-sm">
               <div>
-                <label htmlFor="rp-gmail" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
-                  Gmail Address *
+                <label htmlFor="rp-name" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
+                  Full Name *
                 </label>
                 <div className="relative">
-                  <Mail className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <User className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
-                    id="rp-gmail"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="yourname@gmail.com"
-                    autoComplete="email"
+                    id="rp-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g., Ramana"
+                    autoComplete="name"
                     className="w-full min-h-[50px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
                   />
                 </div>
-                <p className="text-[11px] rp-muted mt-1.5">
-                  Must end with <strong>@gmail.com</strong>. (Real Google OAuth can be added via Firebase/Supabase.)
-                </p>
+              </div>
+            </section>
+
+            {/* Default Vehicle */}
+            <section className="rp-card rounded-3xl p-4 space-y-3 shadow-sm">
+              <div className="text-[11px] font-bold uppercase tracking-wider rp-muted">
+                Your Default Vehicle
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                {(['bike', 'car', 'suv'] as VehicleType[]).map((type) => {
+                  const active = vehicleType === type;
+                  const meta = VEHICLE_META[type];
+                  return (
+                    <button
+                      type="button"
+                      key={type}
+                      onClick={() => setVehicleType(type)}
+                      className={`min-h-[62px] rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition cursor-pointer active:scale-95 ${
+                        active
+                          ? 'border-orange-500 bg-orange-500/10 dark:bg-orange-500/18'
+                          : 'rp-border rp-subtle opacity-75'
+                      }`}
+                    >
+                      <div className={active ? meta.textColor : 'rp-muted'}>
+                        <VehicleIcon type={type} className="w-5 h-5" />
+                      </div>
+                      <span className="text-xs font-bold">{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="text"
+                value={vehicleName}
+                onChange={(e) => setVehicleName(e.target.value)}
+                placeholder={
+                  vehicleType === 'bike'
+                    ? 'Model (optional), e.g., Himalayan'
+                    : vehicleType === 'suv'
+                      ? 'Model (optional), e.g., Thar'
+                      : 'Model (optional), e.g., Swift'
+                }
+                className="w-full min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </section>
+
+            {/* Emergency Contact */}
+            <section className="rp-card rounded-3xl p-4 space-y-2.5 shadow-sm">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <span className="text-[11px] font-bold uppercase tracking-wider rp-muted">
+                  Emergency Contact (Optional)
+                </span>
+              </div>
+              <input
+                type="text"
+                value={emergencyName}
+                onChange={(e) => setEmergencyName(e.target.value)}
+                placeholder="Contact name (e.g., Dad / Friend)"
+                className="w-full min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+              <input
+                type="tel"
+                value={emergencyPhone}
+                onChange={(e) => setEmergencyPhone(e.target.value)}
+                placeholder="Emergency phone number"
+                className="w-full min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold font-mono-num focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </section>
+
+            {error && (
+              <div className="rounded-2xl bg-red-500/12 border border-red-500/35 px-3.5 py-2.5 text-xs font-bold text-red-600 dark:text-red-400">
+                {error}
               </div>
             )}
-          </section>
+          </div>
 
-          {/* Default Vehicle */}
-          <section className="rp-card rounded-3xl p-4 space-y-3 shadow-sm">
-            <div className="text-[11px] font-bold uppercase tracking-wider rp-muted">
-              Your Default Vehicle
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              {(['bike', 'car', 'suv'] as VehicleType[]).map((type) => {
-                const active = vehicleType === type;
-                const meta = VEHICLE_META[type];
-                return (
-                  <button
-                    type="button"
-                    key={type}
-                    onClick={() => setVehicleType(type)}
-                    className={`min-h-[64px] rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition cursor-pointer active:scale-95 ${
-                      active
-                        ? 'border-orange-500 bg-orange-500/10 dark:bg-orange-500/18'
-                        : 'rp-border rp-subtle opacity-75'
-                    }`}
-                  >
-                    <div className={active ? meta.textColor : 'rp-muted'}>
-                      <VehicleIcon type={type} className="w-5 h-5" />
-                    </div>
-                    <span className="text-xs font-bold">{meta.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <input
-              type="text"
-              value={vehicleName}
-              onChange={(e) => setVehicleName(e.target.value)}
-              placeholder={
-                vehicleType === 'bike'
-                  ? 'Model (optional), e.g., Himalayan'
-                  : vehicleType === 'suv'
-                    ? 'Model (optional), e.g., Thar'
-                    : 'Model (optional), e.g., Swift'
-              }
-              className="w-full min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
-            />
-          </section>
-
-          {/* Emergency Contact */}
-          <section className="rp-card rounded-3xl p-4 space-y-2.5 shadow-sm">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span className="text-[11px] font-bold uppercase tracking-wider rp-muted">
-                Emergency Contact (Optional)
-              </span>
-            </div>
-            <input
-              type="text"
-              value={emergencyName}
-              onChange={(e) => setEmergencyName(e.target.value)}
-              placeholder="Contact name (e.g., Dad / Friend)"
-              className="w-full min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
-            />
-            <input
-              type="tel"
-              value={emergencyPhone}
-              onChange={(e) => setEmergencyPhone(e.target.value)}
-              placeholder="Emergency phone number"
-              className="w-full min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold font-mono-num focus:outline-none focus:ring-2 focus:ring-orange-500"
-            />
-          </section>
-
-          {error && (
-            <div className="rounded-2xl bg-red-500/12 border border-red-500/35 px-3.5 py-2.5 text-xs font-bold text-red-600 dark:text-red-400">
-              {error}
-            </div>
-          )}
-        </div>
-
-        {/* Bottom Sticky CTA */}
-        <div className="shrink-0 px-4 pt-3 pb-safe rp-card border-x-0 border-b-0 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
-          <button
-            type="submit"
-            className="min-h-[54px] w-full rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-[15px] font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25 cursor-pointer active:scale-[0.98] transition"
-          >
-            {method === 'phone' && !otpSent ? (
-              <>
-                Send Verification Code <ArrowRight className="w-5 h-5" />
-              </>
-            ) : method === 'phone' ? (
-              <>
-                Verify &amp; Start Fresh Setup <CheckCircle2 className="w-5 h-5" />
-              </>
-            ) : (
-              <>
-                Continue with Gmail <ArrowRight className="w-5 h-5" />
-              </>
-            )}
-          </button>
-        </div>
-      </form>
+          <div className="shrink-0 px-4 pt-3 pb-safe rp-card border-x-0 border-b-0 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
+            <button
+              type="submit"
+              className="min-h-[54px] w-full rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-[15px] font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25 cursor-pointer active:scale-[0.98] transition"
+            >
+              Start Fresh Trip Setup <ArrowRight className="w-5 h-5" />
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 };

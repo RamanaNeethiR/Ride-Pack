@@ -52,6 +52,7 @@ interface TripContextValue {
   signOut: () => void;
   startFreshTrip: () => void;
   updateLiveRoute: (nextRoute: RouteTemplate) => void;
+  updateMemberAvatar: (memberId: string, update: { avatarPhoto?: string; avatarEmoji?: string }) => void;
   trip: TripState;
   route: RouteTemplate;
   currentUser: Member;
@@ -590,6 +591,34 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }));
   }, []);
 
+  const updateMemberAvatar = useCallback(
+    (memberId: string, update: { avatarPhoto?: string; avatarEmoji?: string }) => {
+      const target = trip.members.find((m) => m.id === memberId);
+      if (target?.isCurrentUser) {
+        setUserProfile((up) =>
+          up ? { ...up, avatarPhoto: update.avatarPhoto, avatarEmoji: update.avatarEmoji } : up
+        );
+      }
+      setTrip((prev) => ({
+        ...prev,
+        members: prev.members.map((m) =>
+          m.id === memberId
+            ? { ...m, avatarPhoto: update.avatarPhoto, avatarEmoji: update.avatarEmoji }
+            : m
+        ),
+      }));
+      pushToast(
+        update.avatarPhoto
+          ? 'Profile photo updated!'
+          : update.avatarEmoji
+            ? `Emoji avatar set to ${update.avatarEmoji}`
+            : 'Avatar reset to initials',
+        'success'
+      );
+    },
+    [pushToast, trip.members]
+  );
+
   const signOut = useCallback(() => {
     setUserProfile(null);
     setTrip(createFreshTripState(null));
@@ -675,6 +704,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           phone,
           avatarInitials: initials || 'RP',
           avatarColor: i === 0 ? '#f97316' : AVATAR_COLORS[i % AVATAR_COLORS.length],
+          avatarPhoto: i === 0 ? userProfile?.avatarPhoto : undefined,
+          avatarEmoji: i === 0 ? userProfile?.avatarEmoji : undefined,
           role: i === 0 ? 'host' : isDriver ? (v.type === 'bike' ? 'rider' : 'driver') : 'passenger',
           vehicleId: v.id,
           batteryPct: Math.max(24, 96 - i * 7),
@@ -771,6 +802,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     signOut,
     startFreshTrip,
     updateLiveRoute,
+    updateMemberAvatar,
     trip,
     route,
     currentUser,

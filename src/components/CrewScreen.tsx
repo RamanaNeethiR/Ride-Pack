@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Battery,
   BatteryLow,
   BatteryMedium,
+  Camera,
   CheckCircle2,
   CloudOff,
   Crosshair,
@@ -22,6 +23,7 @@ import {
 import { useTrip } from '../store/TripContext';
 import type { ThemeMode } from '../types';
 import { formatRelativeSync, formatTimeShort } from '../utils/geo';
+import { AvatarPickerModal, MemberAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 export const CrewScreen: React.FC = () => {
@@ -39,7 +41,11 @@ export const CrewScreen: React.FC = () => {
     triggerCall,
     shareLocation,
     toggleVehicleStatus,
+    updateMemberAvatar,
   } = useTrip();
+
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const editingMember = editingMemberId ? trip.members.find((m) => m.id === editingMemberId) ?? null : null;
 
   const lowBatteryMembers = trip.members.filter((m) => m.batteryPct <= 20);
 
@@ -71,35 +77,57 @@ export const CrewScreen: React.FC = () => {
         {/* Logged-in Rider Profile Card */}
         {userProfile && (
           <section className="rp-card rounded-[24px] p-3.5 shadow-sm flex items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
-                  Signed In Rider
-                </div>
-                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
-                  Verified • {userProfile.authMethod === 'gmail' ? 'Gmail' : 'Phone'}
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="relative shrink-0">
+                <MemberAvatar
+                  member={{
+                    name: userProfile.name,
+                    avatarInitials: userProfile.name.slice(0, 2).toUpperCase(),
+                    avatarColor: '#f97316',
+                    avatarPhoto: userProfile.avatarPhoto,
+                    avatarEmoji: userProfile.avatarEmoji,
+                  }}
+                  sizeClass="w-12 h-12"
+                  onClick={() => {
+                    const me = trip.members.find((m) => m.isCurrentUser);
+                    if (me) setEditingMemberId(me.id);
+                  }}
+                  title="Tap to change photo or emoji"
+                />
+                <span className="pointer-events-none absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-orange-500 text-white flex items-center justify-center border-2 border-white dark:border-slate-900">
+                  <Camera className="w-2.5 h-2.5" />
                 </span>
               </div>
-              <div className="text-[15px] font-extrabold truncate">{userProfile.name}</div>
-              {userProfile.phone && (
-                <div className="text-[11px] rp-muted font-mono-num flex items-center gap-1.5">
-                  <Phone className="w-3 h-3" /> {userProfile.phone}
-                </div>
-              )}
-              {userProfile.email && (
-                <div className="text-[11px] rp-muted flex items-center gap-1.5 truncate">
-                  <Mail className="w-3 h-3 shrink-0" /> <span className="truncate">{userProfile.email}</span>
-                </div>
-              )}
-              {(userProfile.emergencyContactName || userProfile.emergencyContactPhone) && (
-                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1.5 pt-0.5">
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">
-                    SOS: {userProfile.emergencyContactName || 'Contact'}{' '}
-                    {userProfile.emergencyContactPhone ? `(${userProfile.emergencyContactPhone})` : ''}
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                    Signed In Rider
+                  </div>
+                  <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
+                    Verified • {userProfile.authMethod === 'gmail' ? 'Gmail' : 'Phone'}
                   </span>
                 </div>
-              )}
+                <div className="text-[15px] font-extrabold truncate">{userProfile.name}</div>
+                {userProfile.phone && (
+                  <div className="text-[11px] rp-muted font-mono-num flex items-center gap-1.5">
+                    <Phone className="w-3 h-3" /> {userProfile.phone}
+                  </div>
+                )}
+                {userProfile.email && (
+                  <div className="text-[11px] rp-muted flex items-center gap-1.5 truncate">
+                    <Mail className="w-3 h-3 shrink-0" /> <span className="truncate">{userProfile.email}</span>
+                  </div>
+                )}
+                {(userProfile.emergencyContactName || userProfile.emergencyContactPhone) && (
+                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1.5 pt-0.5">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      SOS: {userProfile.emergencyContactName || 'Contact'}{' '}
+                      {userProfile.emergencyContactPhone ? `(${userProfile.emergencyContactPhone})` : ''}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
 
             <button
@@ -192,11 +220,18 @@ export const CrewScreen: React.FC = () => {
                   return (
                     <div key={m.id} className="px-3.5 py-3 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-9 h-9 rounded-full text-white text-xs font-extrabold flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: m.avatarColor }}
-                        >
-                          {m.avatarInitials}
+                        <div className="relative shrink-0">
+                          <MemberAvatar
+                            member={m}
+                            sizeClass="w-10 h-10"
+                            onClick={() => setEditingMemberId(m.id)}
+                            title={`Tap to add photo or emoji for ${m.name}`}
+                          />
+                          {!m.avatarPhoto && !m.avatarEmoji && (
+                            <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-slate-800 text-white flex items-center justify-center border border-white">
+                              <Camera className="w-2.5 h-2.5" />
+                            </span>
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -359,6 +394,19 @@ export const CrewScreen: React.FC = () => {
           </p>
         </section>
       </main>
+
+      <AvatarPickerModal
+        open={Boolean(editingMember)}
+        personName={editingMember?.name ?? ''}
+        currentPhoto={editingMember?.avatarPhoto}
+        currentEmoji={editingMember?.avatarEmoji}
+        currentColor={editingMember?.avatarColor}
+        currentInitials={editingMember?.avatarInitials}
+        onClose={() => setEditingMemberId(null)}
+        onSave={(upd) => {
+          if (editingMember) updateMemberAvatar(editingMember.id, upd);
+        }}
+      />
     </div>
   );
 };

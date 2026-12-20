@@ -39,6 +39,8 @@ export function createFreshTripState(profile?: UserProfile | null): TripState {
         phone: userPhone,
         avatarInitials: getInitials(userName),
         avatarColor: '#f97316',
+        avatarPhoto: profile?.avatarPhoto,
+        avatarEmoji: profile?.avatarEmoji,
         role: 'host',
         vehicleId: 'v-self',
         batteryPct: 92,

@@ -27,36 +27,45 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useTrip } from '../store/TripContext';
-import type { SheetSnap, Vehicle } from '../types';
+import type { Member, SheetSnap, Vehicle } from '../types';
 import {
   formatDistanceDelta,
   formatDuration,
   formatTimeShort,
   interpolatePolyline,
 } from '../utils/geo';
+import { AvatarPickerModal, MemberAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
-function createVehicleMarkerHtml(vehicle: Vehicle, driverName: string, isMine: boolean): string {
+function createVehicleMarkerHtml(
+  vehicle: Vehicle,
+  driver: Member | undefined,
+  isMine: boolean
+): string {
+  const driverName = driver?.name ?? vehicle.shortLabel;
   const meta = VEHICLE_META[vehicle.type];
   const isStopped = vehicle.status !== 'moving';
   const bg = isStopped ? '#EF4444' : meta.color;
   const speedText = isStopped ? 'STOP' : `${Math.round(vehicle.speedKmh)}`;
-  const glyph =
-    vehicle.type === 'bike'
-      ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
-      : vehicle.type === 'suv'
-        ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17H3v-5l2-5h11l3 5h2v5h-2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>`
-        : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`;
+  const avatarPart = driver?.avatarPhoto
+    ? `<img src="${driver.avatarPhoto}" alt="" style="width:18px;height:18px;border-radius:9999px;object-fit:cover;border:1px solid white;flex-shrink:0;" />`
+    : driver?.avatarEmoji
+      ? `<span style="font-size:13px;line-height:1;">${driver.avatarEmoji}</span>`
+      : vehicle.type === 'bike'
+        ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
+        : vehicle.type === 'suv'
+          ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17H3v-5l2-5h11l3 5h2v5h-2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>`
+          : `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg>`;
 
   return `
-    <div style="position:relative;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-50%);cursor:pointer;">
+    <div style="position:relative;display:inline-flex;flex-direction:column;align-items:center;width:max-content;transform:translate(-50%,-50%);cursor:pointer;">
       ${isStopped ? `<span class="stop-pulse-ring" style="position:absolute;top:18px;left:50%;width:44px;height:44px;border-radius:9999px;background:rgba(239,68,68,0.45);border:2px solid #ef4444;pointer-events:none;"></span>` : ''}
       ${isMine ? `<span style="position:absolute;top:18px;left:50%;transform:translate(-50%,-50%);width:44px;height:44px;border-radius:9999px;border:2.5px dashed rgba(37,99,235,0.65);pointer-events:none;"></span>` : ''}
-      <div style="display:flex;align-items:center;gap:4px;background:${bg};color:white;padding:3px 7px 3px 5px;border-radius:9999px;border:2.5px solid white;box-shadow:0 6px 16px rgba(15,23,42,0.35);white-space:nowrap;">
-        ${glyph}
+      <div style="display:inline-flex;align-items:center;gap:4px;background:${bg};color:white;padding:3px 8px 3px 4px;border-radius:9999px;border:2.5px solid white;box-shadow:0 6px 16px rgba(15,23,42,0.35);white-space:nowrap;width:max-content;">
+        ${avatarPart}
         <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;letter-spacing:-0.02em;">${speedText}</span>
       </div>
-      <div style="margin-top:2px;background:rgba(15,23,42,0.88);color:white;font-size:10px;font-weight:700;padding:1.5px 6px;border-radius:6px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.3);">
+      <div style="margin-top:2px;background:rgba(15,23,42,0.9);color:white;font-size:10px;font-weight:700;padding:1.5px 6px;border-radius:6px;white-space:nowrap;width:max-content;box-shadow:0 2px 6px rgba(0,0,0,0.3);">
         ${driverName}${isMine ? ' (You)' : ''}
       </div>
     </div>
@@ -84,7 +93,10 @@ export const ConvoyMapScreen: React.FC = () => {
     triggerCall,
     setActiveScreen,
     toggleVehicleStatus,
+    updateMemberAvatar,
   } = useTrip();
+
+  const [avatarEditingMemberId, setAvatarEditingMemberId] = useState<string | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -214,7 +226,7 @@ export const ConvoyMapScreen: React.FC = () => {
     const startPt = latLngs[0];
     const startIcon = L.divIcon({
       className: 'ridepack-div-icon',
-      html: `<div style="transform:translate(-50%,-50%);background:#10b981;color:#fff;font-size:11px;font-weight:800;padding:4px 8px;border-radius:9999px;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;">A • ${route.startShort}</div>`,
+      html: `<div style="display:inline-flex;align-items:center;width:max-content;transform:translate(-50%,-50%);background:#10b981;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:9999px;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;">A • ${route.startShort}</div>`,
       iconSize: [0, 0],
     });
     L.marker(startPt, { icon: startIcon }).addTo(layer);
@@ -223,7 +235,7 @@ export const ConvoyMapScreen: React.FC = () => {
     const endPt = latLngs[latLngs.length - 1];
     const endIcon = L.divIcon({
       className: 'ridepack-div-icon',
-      html: `<div style="transform:translate(-50%,-50%);background:#0f172a;color:#fff;font-size:11px;font-weight:800;padding:4px 8px;border-radius:9999px;border:2.5px solid #f97316;box-shadow:0 4px 12px rgba(0,0,0,0.35);white-space:nowrap;">B • ${route.endShort}</div>`,
+      html: `<div style="display:inline-flex;align-items:center;width:max-content;transform:translate(-50%,-50%);background:#0f172a;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:9999px;border:2.5px solid #f97316;box-shadow:0 4px 12px rgba(0,0,0,0.35);white-space:nowrap;">B • ${route.endShort}</div>`,
       iconSize: [0, 0],
     });
     L.marker(endPt, { icon: endIcon }).addTo(layer);
@@ -232,8 +244,8 @@ export const ConvoyMapScreen: React.FC = () => {
     if (activeGroupStop) {
       const stopIcon = L.divIcon({
         className: 'ridepack-div-icon',
-        html: `<div style="transform:translate(-50%,-95%);display:flex;flex-direction:column;align-items:center;">
-          <div style="background:#f59e0b;color:#0f172a;font-size:10px;font-weight:800;padding:3px 7px;border-radius:9999px;border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;">
+        html: `<div style="display:inline-flex;flex-direction:column;align-items:center;width:max-content;transform:translate(-50%,-95%);">
+          <div style="background:#f59e0b;color:#0f172a;font-size:10px;font-weight:800;padding:3px 9px;border-radius:9999px;border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;width:max-content;">
             ★ ${activeGroupStop.name.split(' ').slice(0, 2).join(' ')}
           </div>
           <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #f59e0b;"></div>
@@ -276,8 +288,7 @@ export const ConvoyMapScreen: React.FC = () => {
       const { point } = interpolatePolyline(route.coordinates, v.progress);
       vehiclePoints.push([point.lat, point.lng]);
       const driver = memberById[v.driverId];
-      const driverName = driver?.name ?? v.shortLabel;
-      const html = createVehicleMarkerHtml(v, driverName, v.id === myVehicle?.id);
+      const html = createVehicleMarkerHtml(v, driver, v.id === myVehicle?.id);
       const icon = L.divIcon({
         className: 'ridepack-div-icon',
         html,
@@ -866,14 +877,23 @@ export const ConvoyMapScreen: React.FC = () => {
                           : 'rp-card'
                     }`}
                   >
-                    <div className="flex flex-col items-center shrink-0 w-11">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center relative ${
-                          isStopped ? 'bg-red-500/18 text-red-600 dark:text-red-400' : `${meta.bgSoft} ${meta.textColor}`
-                        }`}
-                      >
-                        <VehicleIcon type={v.type} className="w-5 h-5" />
-                      </div>
+                    <div className="flex flex-col items-center shrink-0 w-12">
+                      {driver ? (
+                        <MemberAvatar
+                          member={driver}
+                          sizeClass={`w-10 h-10 ${isStopped ? 'ring-2 ring-red-500' : ''}`}
+                          onClick={() => setAvatarEditingMemberId(driver.id)}
+                          title={`Tap to set photo or emoji for ${driver.name}`}
+                        />
+                      ) : (
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center relative ${
+                            isStopped ? 'bg-red-500/18 text-red-600 dark:text-red-400' : `${meta.bgSoft} ${meta.textColor}`
+                          }`}
+                        >
+                          <VehicleIcon type={v.type} className="w-5 h-5" />
+                        </div>
+                      )}
                       <span
                         className={`mt-1 text-[9px] font-extrabold tracking-wider ${
                           isStopped ? 'text-red-600 dark:text-red-400' : 'rp-muted'
@@ -953,6 +973,19 @@ export const ConvoyMapScreen: React.FC = () => {
           </div>
         )}
       </section>
+
+      {avatarEditingMemberId && memberById[avatarEditingMemberId] && (
+        <AvatarPickerModal
+          open={true}
+          personName={memberById[avatarEditingMemberId].name}
+          currentPhoto={memberById[avatarEditingMemberId].avatarPhoto}
+          currentEmoji={memberById[avatarEditingMemberId].avatarEmoji}
+          currentColor={memberById[avatarEditingMemberId].avatarColor}
+          currentInitials={memberById[avatarEditingMemberId].avatarInitials}
+          onClose={() => setAvatarEditingMemberId(null)}
+          onSave={(upd) => updateMemberAvatar(avatarEditingMemberId, upd)}
+        />
+      )}
     </div>
   );
 };

@@ -57,6 +57,8 @@ export interface Member {
   phone: string;
   avatarInitials: string;
   avatarColor: string;
+  avatarPhoto?: string; // optional base64 resized photo
+  avatarEmoji?: string; // optional emoji avatar
   role: 'driver' | 'rider' | 'passenger' | 'host';
   vehicleId: string;
   batteryPct: number;
@@ -139,6 +141,8 @@ export interface UserProfile {
   verified: boolean;
   phone?: string;
   email?: string;
+  avatarPhoto?: string;
+  avatarEmoji?: string;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
   defaultVehicleType: VehicleType;

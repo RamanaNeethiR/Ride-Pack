@@ -19,6 +19,7 @@ import { useTrip } from '../store/TripContext';
 import type { ExpenseCategory, SplitType } from '../types';
 import { computeBalances, getUserShareInExpense, simplifyDebts, splitEqually } from '../utils/expenses';
 import { formatCurrency, formatTimeShort } from '../utils/geo';
+import { MemberAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 const CATEGORY_META: Record<
@@ -400,19 +401,9 @@ export const ExpensesScreen: React.FC = () => {
                     className="rp-card rounded-2xl p-3.5 flex items-center justify-between gap-2.5 shadow-sm"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <div
-                        className="w-9 h-9 rounded-full text-white text-xs font-extrabold flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: from.avatarColor }}
-                      >
-                        {from.avatarInitials}
-                      </div>
+                      <MemberAvatar member={from} sizeClass="w-9 h-9" />
                       <ArrowRight className="w-4 h-4 rp-muted shrink-0" />
-                      <div
-                        className="w-9 h-9 rounded-full text-white text-xs font-extrabold flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: to.avatarColor }}
-                      >
-                        {to.avatarInitials}
-                      </div>
+                      <MemberAvatar member={to} sizeClass="w-9 h-9" />
                       <div className="min-w-0 ml-1">
                         <div className="text-[13px] font-bold truncate">
                           {from.isCurrentUser ? 'You' : from.name} pays {to.isCurrentUser ? 'You' : to.name}
@@ -483,12 +474,7 @@ export const ExpensesScreen: React.FC = () => {
                   return (
                     <div key={m.id} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="w-8 h-8 rounded-full text-white text-[11px] font-extrabold flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: m.avatarColor }}
-                        >
-                          {m.avatarInitials}
-                        </div>
+                        <MemberAvatar member={m} sizeClass="w-8 h-8" textClass="text-[11px]" />
                         <span className="text-sm font-semibold truncate">
                           {m.name} {m.isCurrentUser ? '(You)' : ''}
                         </span>
