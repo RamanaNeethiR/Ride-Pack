@@ -17,6 +17,7 @@ import {
 import {
   isCloudSyncConfigured,
   normalizePhoneE164,
+  resolveMagicLinkSession,
   sendAuthOtp,
   verifyAuthOtp,
 } from '../services/supabase';
@@ -52,6 +53,30 @@ export const LoginScreen: React.FC = () => {
     }, 1000);
     return () => window.clearInterval(id);
   }, [resendCooldown]);
+
+  // Handle free Supabase Magic Link return (user tapped "Your sign-in link" in Gmail)
+  useEffect(() => {
+    if (!isLiveAuth) return;
+    let cancelled = false;
+    resolveMagicLinkSession()
+      .then((verified) => {
+        if (cancelled || !verified) return;
+        if (verified.email) {
+          setMethod('gmail');
+          setEmail(verified.email);
+        } else if (verified.phone) {
+          setMethod('phone');
+          setPhone(verified.phone);
+        }
+        setIsVerified(true);
+        setStep(2);
+        pushToast('Account verified via sign-in link!', 'success');
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isLiveAuth, pushToast]);
 
   // Step 2 profile details
   const [name, setName] = useState('');
@@ -108,7 +133,7 @@ export const LoginScreen: React.FC = () => {
       pushToast(
         method === 'phone'
           ? `OTP sent via SMS to ${normalizePhoneE164(phone)}`
-          : `OTP sent to ${email.trim().toLowerCase()}`,
+          : `Sign-in email sent to ${email.trim().toLowerCase()}`,
         'success'
       );
       return;
@@ -343,12 +368,12 @@ export const LoginScreen: React.FC = () => {
                       <div className="min-w-0">
                         <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          {method === 'phone' ? 'SMS OTP Sent' : 'Email OTP Sent'}
+                          {method === 'phone' ? 'SMS OTP Sent' : 'Check Your Gmail'}
                         </div>
-                        <div className="text-[11px] rp-muted mt-0.5 truncate">
+                        <div className="text-[11px] rp-muted mt-0.5 leading-snug">
                           {method === 'phone'
                             ? `Check messages on ${normalizePhoneE164(phone)}`
-                            : `Check inbox at ${email.trim().toLowerCase()}`}
+                            : `Tap the sign-in link sent to ${email.trim().toLowerCase()} (or enter the 6-digit code below if SMTP OTP is enabled).`}
                         </div>
                       </div>
                       <button
@@ -378,7 +403,9 @@ export const LoginScreen: React.FC = () => {
 
                   <div>
                     <label htmlFor="rp-otp" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
-                      Enter 6-Digit Verification Code *
+                      {isLiveAuth && method === 'gmail'
+                        ? 'Or Enter 6-Digit Code (if SMTP OTP enabled)'
+                        : 'Enter 6-Digit Verification Code *'}
                     </label>
                     <div className="relative">
                       <KeyRound className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />

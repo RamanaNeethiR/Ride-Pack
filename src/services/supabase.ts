@@ -98,11 +98,25 @@ export async function sendAuthOtp(target: {
     return { ok: false, error: 'Supabase Auth is not configured.' };
   }
   try {
+    const redirectTo =
+      typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+        ? window.location.origin
+        : undefined;
+
     const payload = target.phone
       ? { phone: normalizePhoneE164(target.phone), create_user: true }
-      : { email: (target.email || '').trim().toLowerCase(), create_user: true };
+      : {
+          email: (target.email || '').trim().toLowerCase(),
+          create_user: true,
+          ...(redirectTo ? { options: { emailRedirectTo: redirectTo } } : {}),
+        };
 
-    const res = await fetch(`${getBaseUrl()}/auth/v1/otp`, {
+    const url =
+      !target.phone && redirectTo
+        ? `${getBaseUrl()}/auth/v1/otp?redirect_to=${encodeURIComponent(redirectTo)}`
+        : `${getBaseUrl()}/auth/v1/otp`;
+
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         apikey: SUPABASE_ANON_KEY || '',
@@ -151,6 +165,38 @@ export async function verifyAuthOtp(params: {
     return { ok: true };
   } catch {
     return { ok: false, error: 'Network error while verifying code. Please try again.' };
+  }
+}
+
+/**
+ * Resolves a Supabase Magic Link redirect (`#access_token=...`) by verifying
+ * the session directly against `/auth/v1/user` and scrubbing tokens from the URL.
+ */
+export async function resolveMagicLinkSession(): Promise<{ email?: string; phone?: string } | null> {
+  if (!isCloudSyncConfigured() || typeof window === 'undefined') return null;
+  const hash = window.location.hash;
+  if (!hash || !hash.includes('access_token=')) return null;
+
+  const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const accessToken = params.get('access_token');
+  // Scrub hash immediately so tokens never remain in browser history
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  if (!accessToken) return null;
+
+  try {
+    const res = await fetch(`${getBaseUrl()}/auth/v1/user`, {
+      headers: {
+        apikey: SUPABASE_ANON_KEY || '',
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return null;
+    const user = (await res.json()) as { email?: string; phone?: string };
+    if (!user.email && !user.phone) return null;
+    return { email: user.email, phone: user.phone };
+  } catch {
+    return null;
   }
 }
 
