@@ -142,7 +142,8 @@ export const ConvoyMapScreen: React.FC = () => {
     return trip.vehicles.find((v) => v.id === currentUser.vehicleId) ?? orderedVehicles[0];
   }, [trip.vehicles, currentUser.vehicleId, orderedVehicles]);
 
-  const movingCount = trip.vehicles.filter((v) => v.status === 'moving').length;
+  const actuallyMovingCount = trip.vehicles.filter((v) => v.status === 'moving' && v.speedKmh >= 2).length;
+  const stationaryCount = trip.vehicles.filter((v) => v.status === 'moving' && v.speedKmh < 2).length;
   const stoppedVehicles = trip.vehicles.filter((v) => v.status !== 'moving');
   const activeAlertVehicle = stoppedVehicles.find((v) => !dismissedAlertIds.includes(v.id)) ?? null;
 
@@ -268,11 +269,11 @@ export const ConvoyMapScreen: React.FC = () => {
       L.marker([activeGroupStop.location.lat, activeGroupStop.location.lng], { icon: stopIcon }).addTo(layer);
     }
 
-    // Fit the map camera to the full active route whenever the route changes
+    // Fit the map camera to the full active route with right-side clearance for floating buttons
     if (latLngs.length >= 2) {
-      map.fitBounds(L.latLngBounds(latLngs).pad(0.18), {
-        paddingTopLeft: [24, 110],
-        paddingBottomRight: [24, 240],
+      map.fitBounds(L.latLngBounds(latLngs).pad(0.16), {
+        paddingTopLeft: [28, 118],
+        paddingBottomRight: [78, 240],
         maxZoom: 12,
         animate: true,
       });
@@ -353,9 +354,9 @@ export const ConvoyMapScreen: React.FC = () => {
     });
     if (pts.length > 0) {
       const bottomPad = sheetSnap === 'full' ? 320 : sheetSnap === 'half' ? 270 : 100;
-      map.fitBounds(L.latLngBounds(pts).pad(0.4), {
+      map.fitBounds(L.latLngBounds(pts).pad(0.35), {
         paddingTopLeft: [28, 125],
-        paddingBottomRight: [28, bottomPad],
+        paddingBottomRight: [78, bottomPad],
         maxZoom: 11,
       });
     }
@@ -693,15 +694,30 @@ export const ConvoyMapScreen: React.FC = () => {
           <div className="w-11 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-2.5" />
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <div className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="text-[13px] sm:text-[14px] font-bold tracking-tight">
-                  {movingCount} moving
-                </span>
-              </div>
+              {actuallyMovingCount > 0 ? (
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                  <span className="text-[13px] sm:text-[14px] font-bold tracking-tight">
+                    {actuallyMovingCount} moving
+                  </span>
+                </div>
+              ) : null}
+              {stationaryCount > 0 && (
+                <>
+                  {actuallyMovingCount > 0 && <span className="rp-muted text-xs">•</span>}
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    {actuallyMovingCount === 0 && (
+                      <span className="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0" />
+                    )}
+                    <span className="text-[13px] sm:text-[14px] font-bold tracking-tight rp-secondary">
+                      {stationaryCount} stationary
+                    </span>
+                  </div>
+                </>
+              )}
               {stoppedVehicles.length > 0 && (
                 <>
-                  <span className="rp-muted text-xs">•</span>
+                  {(actuallyMovingCount > 0 || stationaryCount > 0) && <span className="rp-muted text-xs">•</span>}
                   <span className="text-[12px] sm:text-[13px] font-bold text-red-600 dark:text-red-400 whitespace-nowrap">
                     {stoppedVehicles.length} stopped
                   </span>

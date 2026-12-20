@@ -19,7 +19,8 @@ import type {
   VehicleType,
 } from '../types';
 import { generateJoinCode, haversineKm, isSunsetHours } from '../utils/geo';
-import { computeGpsSpeedKmh, getCurrentTimeHHMM, type GpsFix } from '../utils/clockAndSpeed';
+import { computeGpsSpeedKmh, getCurrentTimeHHMM, smoothSpeedKmh, type GpsFix } from '../utils/clockAndSpeed';
+import { startLiveGpsWatch } from '../services/nativeGps';
 import { fetchRealRouteStops } from '../utils/routing';
 import { formatTelUri, getInviteUrl } from '../utils/safe';
 import { isCloudSyncConfigured, pullTripFromCloud, pushTripToCloud } from '../services/supabase';
@@ -184,6 +185,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [gpsStatus, setGpsStatus] = useState<'acquiring' | 'locked' | 'unavailable' | 'off'>('acquiring');
   const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
   const prevGpsFixRef = useRef<GpsFix | null>(null);
+  const speedHistoryRef = useRef<number[]>([]);
   const hasMovedRef = useRef(false);
   const stoppedSinceRef = useRef<number | null>(null);
   const quotaWarnedRef = useRef(false);
@@ -394,40 +396,40 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.clearInterval(interval);
   }, [isSimulating, isOffline, useLiveGps]);
 
-  // Real phone GPS tracking via Geolocation API + Google Maps-style accurate speed & auto stop detection
+  // Real phone GPS tracking via native Capacitor Geolocation (or browser fallback)
+  // + 3-sample rolling average speedometer smoothing & auto stop detection
   useEffect(() => {
     if (!useLiveGps) {
       stoppedSinceRef.current = null;
       prevGpsFixRef.current = null;
+      speedHistoryRef.current = [];
       hasMovedRef.current = false;
       setGpsStatus('off');
       setGpsAccuracyM(null);
       return;
     }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatus('unavailable');
-      return;
-    }
 
     setGpsStatus('acquiring');
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const { latitude, longitude, speed, heading, accuracy } = pos.coords;
+    const stopWatch = startLiveGpsWatch(
+      (sample) => {
+        const { latitude, longitude, speedMs, headingDeg, accuracyM, timestampMs } = sample;
         const currFix: GpsFix = {
           lat: latitude,
           lng: longitude,
-          timestampMs: pos.timestamp || Date.now(),
-          accuracyM: accuracy,
+          timestampMs,
+          accuracyM,
         };
-        const speedKmh = computeGpsSpeedKmh({
-          reportedSpeedMs: speed,
-          accuracyM: accuracy,
+        const rawSpeedKmh = computeGpsSpeedKmh({
+          reportedSpeedMs: speedMs,
+          accuracyM,
           prevFix: prevGpsFixRef.current,
           currFix,
         });
+        const { smoothed: speedKmh, nextHistory } = smoothSpeedKmh(speedHistoryRef.current, rawSpeedKmh, 3);
+        speedHistoryRef.current = nextHistory;
         prevGpsFixRef.current = currFix;
         setGpsStatus('locked');
-        setGpsAccuracyM(typeof accuracy === 'number' ? Math.round(accuracy) : null);
+        setGpsAccuracyM(typeof accuracyM === 'number' ? Math.round(accuracyM) : null);
 
         if (speedKmh >= 10) {
           hasMovedRef.current = true;
@@ -439,7 +441,6 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         const stoppedMins =
           stoppedSinceRef.current !== null ? Math.floor((Date.now() - stoppedSinceRef.current) / 60_000) : 0;
-        // Only trigger unexpected-stop alert if user had already been moving >= 10 km/h
         const autoStopped = hasMovedRef.current && stoppedMins >= 2;
 
         setTrip((prev) => {
@@ -466,7 +467,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     liveLng: longitude,
                     progress: bestDist < 120 ? progress : v.progress,
                     speedKmh,
-                    headingDeg: typeof heading === 'number' && !Number.isNaN(heading) ? heading : v.headingDeg,
+                    headingDeg: typeof headingDeg === 'number' && !Number.isNaN(headingDeg) ? headingDeg : v.headingDeg,
                     status: autoStopped ? 'stopped' : 'moving',
                     stopReason: autoStopped ? `Auto-detected stop (${stoppedMins}m stationary)` : undefined,
                     stoppedSinceMinutes: autoStopped ? stoppedMins : undefined,
@@ -477,14 +478,12 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       },
       () => {
-        // Keep vehicles honestly at 0 km/h instead of switching to fake 70+ km/h demo speeds!
         setGpsStatus('unavailable');
         setGpsAccuracyM(null);
-      },
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
+      }
     );
 
-    return () => navigator.geolocation.clearWatch(watchId);
+    return () => stopWatch();
   }, [useLiveGps]);
 
   const toggleDarkMode = useCallback(() => {

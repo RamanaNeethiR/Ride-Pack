@@ -6,6 +6,7 @@ import {
   CalendarClock,
   Check,
   Copy,
+  Crosshair,
   DownloadCloud,
   Loader2,
   MapPin,
@@ -28,9 +29,11 @@ import { getCurrentTimeHHMM } from '../utils/clockAndSpeed';
 import {
   type GeoPlace,
   resolveDynamicRoute,
+  reverseGeocode,
   searchOfflineCities,
   searchPlacesLive,
 } from '../utils/routing';
+import { getCurrentGpsFix } from '../services/nativeGps';
 import { getInviteUrl } from '../utils/safe';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
@@ -209,6 +212,39 @@ export const TripSetupScreen: React.FC = () => {
   const [endSuggestions, setEndSuggestions] = useState<GeoPlace[]>(() => searchOfflineCities('', 6));
   const [liveRoute, setLiveRoute] = useState<RouteTemplate | null>(trip.customRoute ?? null);
   const [isRouting, setIsRouting] = useState(false);
+  const [locatingStart, setLocatingStart] = useState(false);
+  const autoLocatedRef = React.useRef(false);
+
+  const fillStartFromCurrentLocation = React.useCallback(
+    async (silent = false) => {
+      setLocatingStart(true);
+      const fix = await getCurrentGpsFix();
+      if (!fix) {
+        setLocatingStart(false);
+        if (!silent) {
+          pushToast('Could not read GPS location. Allow location permission or type a city.', 'warning');
+        }
+        return;
+      }
+      const place = await reverseGeocode(fix.latitude, fix.longitude);
+      setLocatingStart(false);
+      setStartPlaceHint(place);
+      setStartPoint(place.name);
+      if (!silent) {
+        pushToast(`Start set to current location: ${place.shortName}`, 'success');
+      }
+    },
+    [pushToast]
+  );
+
+  // Auto-populate Start Point from user's current GPS location on a fresh trip
+  useEffect(() => {
+    if (autoLocatedRef.current) return;
+    if (!trip.hasActiveTrip && !startPoint.trim()) {
+      autoLocatedRef.current = true;
+      fillStartFromCurrentLocation(true).catch(() => {});
+    }
+  }, [trip.hasActiveTrip, startPoint, fillStartFromCurrentLocation]);
 
   // Keep fields synced whenever a fresh trip reset occurs
   useEffect(() => {
@@ -442,9 +478,24 @@ export const TripSetupScreen: React.FC = () => {
             {/* Start & End Point Autocomplete Fields */}
             <section className="rp-card rounded-3xl p-4 space-y-3 shadow-sm">
               <div className="relative">
-                <label className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
-                  Start Point
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-[11px] font-bold uppercase tracking-wider rp-muted">
+                    Start Point
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => fillStartFromCurrentLocation(false)}
+                    disabled={locatingStart}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    {locatingStart ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Crosshair className="w-3 h-3" />
+                    )}
+                    {locatingStart ? 'Locating…' : 'Use Current Location'}
+                  </button>
+                </div>
                 <div className="relative">
                   <MapPin className="w-4.5 h-4.5 text-emerald-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input

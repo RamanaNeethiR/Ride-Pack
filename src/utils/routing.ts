@@ -141,6 +141,59 @@ export async function geocodePlace(query: string): Promise<GeoPlace | null> {
   return matchOfflineCity(trimmed);
 }
 
+/**
+ * Reverse-geocodes raw GPS coordinates into a friendly city/area name via Nominatim,
+ * falling back to the nearest offline city label if offline.
+ */
+export async function reverseGeocode(lat: number, lng: number): Promise<GeoPlace> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&addressdetails=1&lat=${encodeURIComponent(
+      lat
+    )}&lon=${encodeURIComponent(lng)}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        display_name?: string;
+        address?: Record<string, string>;
+      };
+      const addr = data.address ?? {};
+      const shortName =
+        addr.suburb ||
+        addr.neighbourhood ||
+        addr.city_district ||
+        addr.town ||
+        addr.city ||
+        addr.village ||
+        addr.county ||
+        (data.display_name ? makeShortName(data.display_name) : 'Current Location');
+      const region = addr.city || addr.town || addr.state_district || addr.state || '';
+      const fullName =
+        region && region.toLowerCase() !== shortName.toLowerCase()
+          ? `${shortName}, ${region}`
+          : data.display_name?.split(',').slice(0, 2).join(',').trim() || shortName;
+      return { name: fullName, shortName: shortName.slice(0, 18), lat, lng };
+    }
+  } catch {
+    // Offline fallback: pick nearest known city
+  }
+
+  let closest = OFFLINE_CITIES[0];
+  let best = Infinity;
+  for (const city of OFFLINE_CITIES) {
+    const d = haversineKm({ lat, lng }, { lat: city.lat, lng: city.lng });
+    if (d < best) {
+      best = d;
+      closest = city;
+    }
+  }
+  return {
+    name: `${closest.name} (GPS)`,
+    shortName: closest.shortName,
+    lat,
+    lng,
+  };
+}
+
 function downsampleCoords(coords: LatLng[], maxPoints = 110): LatLng[] {
   if (coords.length <= maxPoints) return coords;
   const step = (coords.length - 1) / (maxPoints - 1);

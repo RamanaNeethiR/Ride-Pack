@@ -79,3 +79,23 @@ export function computeGpsSpeedKmh(params: {
 
   return Math.round(rawKmh);
 }
+
+/**
+ * 3-sample rolling average speedometer smoother (Google Maps / Waze style):
+ * - Smooths out ±2-3 km/h GPS jitter while cruising on highways.
+ * - Immediately returns 0 when the latest reading is 0 so stopping feels crisp.
+ */
+export function smoothSpeedKmh(history: number[], nextSpeedKmh: number, windowSize = 3): {
+  smoothed: number;
+  nextHistory: number[];
+} {
+  if (nextSpeedKmh <= 0) {
+    return { smoothed: 0, nextHistory: [0] };
+  }
+  const nextHistory = [...history, nextSpeedKmh].slice(-windowSize);
+  const sum = nextHistory.reduce((acc, v) => acc + v, 0);
+  return {
+    smoothed: Math.round(sum / nextHistory.length),
+    nextHistory,
+  };
+}
