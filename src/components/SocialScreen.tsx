@@ -4,7 +4,7 @@ import { useSuite } from '../store/SuiteContext';
 import { useTrip } from '../store/TripContext';
 
 export const SocialScreen: React.FC = () => {
-  const { setActiveScreen } = useTrip();
+  const { setActiveScreen, cloudSyncEnabled } = useTrip();
   const {
     clubs,
     posts,
@@ -31,7 +31,14 @@ export const SocialScreen: React.FC = () => {
       <header className="px-4 pt-safe pb-3 rp-card border-x-0 border-t-0 shrink-0 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400">Community</div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+              <span>Community</span>
+              {!cloudSyncEnabled && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 normal-case tracking-normal font-bold text-[9px]">
+                  Demo Feed
+                </span>
+              )}
+            </div>
             <h1 className="text-xl font-extrabold tracking-tight">Social &amp; Clubs</h1>
           </div>
           <div className="flex items-center gap-1.5">

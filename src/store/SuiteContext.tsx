@@ -3,7 +3,6 @@ import {
   SEED_CLUBS,
   SEED_POSTS,
   SEED_PUBLIC_RIDES,
-  SEED_RIDE_HISTORY,
 } from '../data/communityData';
 import type {
   ActiveRidePhase,
@@ -22,7 +21,7 @@ import { fetchTurnByTurnSteps, fetchWeatherAhead } from '../utils/routing';
 import { generateMotoCode } from '../utils/safe';
 import { useTrip } from './TripContext';
 
-const SUITE_KEY = 'ridepack_suite_v1';
+const SUITE_KEY = 'ridepack_suite_v2';
 
 interface EndedRideSummary {
   rideName: string;
@@ -52,6 +51,7 @@ interface SuitePersisted {
   ridesHostedCount: number;
   kmTracked: number;
   qualifyingRides: number;
+  ratingAvg: number | null;
   followersCount: number;
   followingCount: number;
   username: string;
@@ -104,51 +104,57 @@ const DEFAULT_UTILITIES: RideUtilities = {
   autoReconnect: true,
 };
 
+function createFreshSuite(): SuitePersisted {
+  return {
+    clubs: SEED_CLUBS.map((c) => ({ ...c, joined: false, reminderEnabled: false })),
+    clubChats: {},
+    posts: SEED_POSTS,
+    publicRides: SEED_PUBLIC_RIDES,
+    rideHistory: [],
+    utilities: DEFAULT_UTILITIES,
+    sharedPins: [],
+    hazards: [],
+    ridesHostedCount: 0,
+    kmTracked: 0,
+    qualifyingRides: 0,
+    ratingAvg: null,
+    followersCount: 0,
+    followingCount: 0,
+    username: '',
+    bio: '',
+    drivingAvatar: 'sportbike',
+  };
+}
+
 function loadSuite(): SuitePersisted {
   try {
     const raw = localStorage.getItem(SUITE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SuitePersisted>;
       return {
-        clubs: parsed.clubs?.length ? parsed.clubs : SEED_CLUBS,
+        clubs: parsed.clubs?.length ? parsed.clubs : SEED_CLUBS.map((c) => ({ ...c, joined: false, reminderEnabled: false })),
         clubChats: parsed.clubChats ?? {},
         posts: parsed.posts?.length ? parsed.posts : SEED_POSTS,
         publicRides: parsed.publicRides?.length ? parsed.publicRides : SEED_PUBLIC_RIDES,
-        rideHistory: parsed.rideHistory?.length ? parsed.rideHistory : SEED_RIDE_HISTORY,
+        rideHistory: parsed.rideHistory ?? [],
         utilities: { ...DEFAULT_UTILITIES, ...(parsed.utilities ?? {}) },
         sharedPins: parsed.sharedPins ?? [],
         hazards: parsed.hazards ?? [],
-        ridesHostedCount: parsed.ridesHostedCount ?? 2,
-        kmTracked: parsed.kmTracked ?? 226,
-        qualifyingRides: parsed.qualifyingRides ?? 2,
-        followersCount: parsed.followersCount ?? 48,
-        followingCount: parsed.followingCount ?? 36,
+        ridesHostedCount: parsed.ridesHostedCount ?? 0,
+        kmTracked: parsed.kmTracked ?? 0,
+        qualifyingRides: parsed.qualifyingRides ?? 0,
+        ratingAvg: typeof parsed.ratingAvg === 'number' ? parsed.ratingAvg : null,
+        followersCount: parsed.followersCount ?? 0,
+        followingCount: parsed.followingCount ?? 0,
         username: parsed.username ?? '',
-        bio: parsed.bio ?? 'Weekend highway rider • Safe pack formation • Coffee stops',
+        bio: parsed.bio ?? '',
         drivingAvatar: parsed.drivingAvatar ?? 'sportbike',
       };
     }
   } catch {
     // ignore
   }
-  return {
-    clubs: SEED_CLUBS,
-    clubChats: {},
-    posts: SEED_POSTS,
-    publicRides: SEED_PUBLIC_RIDES,
-    rideHistory: SEED_RIDE_HISTORY,
-    utilities: DEFAULT_UTILITIES,
-    sharedPins: [],
-    hazards: [],
-    ridesHostedCount: 2,
-    kmTracked: 226,
-    qualifyingRides: 2,
-    followersCount: 48,
-    followingCount: 36,
-    username: '',
-    bio: 'Weekend highway rider • Safe pack formation • Coffee stops',
-    drivingAvatar: 'sportbike',
-  };
+  return createFreshSuite();
 }
 
 const SuiteContext = createContext<SuiteContextValue | null>(null);
@@ -177,9 +183,20 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [turnSteps, setTurnSteps] = useState<TurnStep[]>([]);
   const [weather, setWeather] = useState<WeatherInfo | null>(null);
 
-  // Sync default @username from userProfile once signed in
+  // Sync default @username from userProfile once signed in, and reset cleanly on sign-out
   useEffect(() => {
-    if (userProfile?.name && !persisted.username) {
+    if (!userProfile) {
+      try {
+        localStorage.removeItem(SUITE_KEY);
+      } catch {
+        // ignore
+      }
+      setPersisted(createFreshSuite());
+      setPhase('hub');
+      setEndedSummary(null);
+      return;
+    }
+    if (userProfile.name && !persisted.username) {
       const slug = userProfile.name
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '_')
@@ -187,7 +204,7 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .slice(0, 18);
       setPersisted((p) => ({ ...p, username: `@${slug || 'rider'}` }));
     }
-  }, [userProfile?.name, persisted.username]);
+  }, [userProfile, persisted.username]);
 
   // Persist suite data offline
   useEffect(() => {

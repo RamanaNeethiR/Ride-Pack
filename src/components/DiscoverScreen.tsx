@@ -10,7 +10,7 @@ type DiscoverFilter = 'near' | 'today' | 'all';
 const RADIUS_OPTIONS = [10, 25, 50, 100];
 
 export const DiscoverScreen: React.FC = () => {
-  const { setActiveScreen, trip, route } = useTrip();
+  const { setActiveScreen, trip, route, cloudSyncEnabled } = useTrip();
   const { publicRides, setRoomPrivacy, setPhase, joinPublicRide } = useSuite();
 
   const [filter, setFilter] = useState<DiscoverFilter>('all');
@@ -87,7 +87,14 @@ export const DiscoverScreen: React.FC = () => {
       <header className="px-4 pt-safe pb-3 rp-card border-x-0 border-t-0 shrink-0 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400">Public Convoys</div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-orange-400 flex items-center gap-1.5">
+              <span>Public Convoys</span>
+              {!cloudSyncEnabled && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 normal-case tracking-normal font-bold text-[9px]">
+                  Demo
+                </span>
+              )}
+            </div>
             <h1 className="text-xl font-extrabold tracking-tight">Discover Rides</h1>
           </div>
           <button

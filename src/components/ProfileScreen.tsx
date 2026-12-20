@@ -34,6 +34,7 @@ export const ProfileScreen: React.FC = () => {
     ridesHostedCount,
     kmTracked,
     qualifyingRides,
+    ratingAvg,
     followersCount,
     followingCount,
     clubs,
@@ -107,7 +108,9 @@ export const ProfileScreen: React.FC = () => {
           </div>
         </div>
 
-        <p className="text-xs text-slate-200 leading-relaxed">{bio}</p>
+        <p className={`text-xs leading-relaxed ${bio ? 'text-slate-200' : 'text-slate-400 italic'}`}>
+          {bio || 'Tap Edit to add a short bio and choose your live map driving avatar.'}
+        </p>
 
         {/* Followers / Following + Buttons */}
         <div className="flex items-center justify-between gap-2">
@@ -145,7 +148,13 @@ export const ProfileScreen: React.FC = () => {
           </div>
           <div className="rp-card rounded-2xl p-3 text-center">
             <div className="font-mono-num text-xl font-extrabold text-amber-400 inline-flex items-center gap-0.5 justify-center">
-              4.9 <Star className="w-3.5 h-3.5 fill-amber-400" />
+              {ratingAvg !== null ? (
+                <>
+                  {ratingAvg.toFixed(1)} <Star className="w-3.5 h-3.5 fill-amber-400" />
+                </>
+              ) : (
+                '—'
+              )}
             </div>
             <div className="text-[10px] font-bold uppercase rp-muted mt-0.5">Ratings</div>
           </div>
@@ -179,20 +188,40 @@ export const ProfileScreen: React.FC = () => {
 
         {/* My Clubs strip */}
         <section className="space-y-2">
-          <div className="text-[11px] font-bold uppercase tracking-wider rp-muted">Clubs</div>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar">
-            {clubs.filter((c) => c.joined).map((club) => (
-              <div key={club.id} className="shrink-0 rp-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2">
-                <span className="w-7 h-7 rounded-lg text-white text-[11px] font-extrabold flex items-center justify-center" style={{ backgroundColor: club.accent }}>
-                  {club.name.slice(0, 2).toUpperCase()}
-                </span>
-                <div>
-                  <div className="text-xs font-extrabold leading-tight">{club.name}</div>
-                  <div className="text-[10px] rp-muted">{club.weeklyRideDay}</div>
-                </div>
-              </div>
-            ))}
+          <div className="flex items-center justify-between">
+            <div className="text-[11px] font-bold uppercase tracking-wider rp-muted">Clubs</div>
+            <button
+              onClick={() => setActiveScreen('social')}
+              className="text-[11px] font-bold text-orange-400 cursor-pointer hover:underline"
+            >
+              Browse Clubs
+            </button>
           </div>
+          {clubs.filter((c) => c.joined).length === 0 ? (
+            <div className="rp-card rounded-2xl px-3.5 py-3 text-xs rp-muted flex items-center justify-between gap-2">
+              <span>No clubs joined yet.</span>
+              <button
+                onClick={() => setActiveScreen('social')}
+                className="text-orange-400 font-bold cursor-pointer shrink-0"
+              >
+                Explore →
+              </button>
+            </div>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto no-scrollbar">
+              {clubs.filter((c) => c.joined).map((club) => (
+                <div key={club.id} className="shrink-0 rp-card rounded-2xl px-3.5 py-2.5 flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-lg text-white text-[11px] font-extrabold flex items-center justify-center" style={{ backgroundColor: club.accent }}>
+                    {club.name.slice(0, 2).toUpperCase()}
+                  </span>
+                  <div>
+                    <div className="text-xs font-extrabold leading-tight">{club.name}</div>
+                    <div className="text-[10px] rp-muted">{club.weeklyRideDay}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Tabs: Rides / Posts / Media */}
@@ -211,20 +240,33 @@ export const ProfileScreen: React.FC = () => {
         </div>
 
         {tab === 'rides' && (
-          <div className="space-y-2.5">
-            {rideHistory.map((r) => (
-              <div key={r.id} className="rp-card rounded-2xl p-3.5 space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-extrabold truncate">{r.rideName}</span>
-                  <span className="text-[11px] rp-muted shrink-0">{r.dateLabel}</span>
+          rideHistory.length === 0 ? (
+            <div className="rp-card rounded-2xl p-5 text-center space-y-2">
+              <div className="text-sm font-extrabold">No rides completed yet</div>
+              <p className="text-xs rp-muted">Start a group ride and tap END to log distance, duration, top speed, and badge progress here.</p>
+              <button
+                onClick={() => setActiveScreen('ride')}
+                className="min-h-[40px] px-4 rounded-xl bg-orange-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Go to Ride Hub
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {rideHistory.map((r) => (
+                <div key={r.id} className="rp-card rounded-2xl p-3.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-extrabold truncate">{r.rideName}</span>
+                    <span className="text-[11px] rp-muted shrink-0">{r.dateLabel}</span>
+                  </div>
+                  <div className="text-xs rp-secondary">{r.routeLabel}</div>
+                  <div className="text-[11px] font-mono-num text-orange-400 font-bold pt-0.5">
+                    {r.distanceKm} km • {r.durationLabel} • Top {r.topSpeedKmh} km/h • {r.riderCount} riders
+                  </div>
                 </div>
-                <div className="text-xs rp-secondary">{r.routeLabel}</div>
-                <div className="text-[11px] font-mono-num text-orange-400 font-bold pt-0.5">
-                  {r.distanceKm} km • {r.durationLabel} • Top {r.topSpeedKmh} km/h • {r.riderCount} riders
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )
         )}
 
         {tab === 'posts' && (() => {
@@ -257,18 +299,9 @@ export const ProfileScreen: React.FC = () => {
         })()}
 
         {tab === 'media' && (
-          <div className="grid grid-cols-3 gap-2">
-            {['🌄', '🏍️', '⛰️', '🛣️', '☕', '🌅'].map((em, i) => (
-              <div
-                key={i}
-                className="aspect-square rounded-2xl rp-card flex items-center justify-center text-3xl"
-                style={{
-                  background: `linear-gradient(135deg, rgba(249,115,22,0.2), rgba(15,23,42,0.9))`,
-                }}
-              >
-                {em}
-              </div>
-            ))}
+          <div className="rp-card rounded-2xl p-5 text-center space-y-1.5">
+            <div className="text-sm font-extrabold">No ride media yet</div>
+            <p className="text-xs rp-muted">Shared photo spots and ride snapshots will appear here once you complete trips.</p>
           </div>
         )}
       </main>
