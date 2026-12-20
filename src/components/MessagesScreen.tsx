@@ -1,15 +1,28 @@
 import React, { useState } from 'react';
-import { Coffee, Fuel, Mic, Send, Wrench } from 'lucide-react';
+import { ArrowLeft, Coffee, Fuel, Mic, Send, Wrench } from 'lucide-react';
 import { useSuite } from '../store/SuiteContext';
 import { useTrip } from '../store/TripContext';
 import { formatTimeShort } from '../utils/geo';
 
 export const MessagesScreen: React.FC = () => {
   const { trip, currentUser, sendMessage, isOffline } = useTrip();
-  const { motoCode, hazards, sendPttClip, clubs } = useSuite();
+  const {
+    motoCode,
+    hazards,
+    sendPttClip,
+    clubs,
+    clubChats,
+    messagesTab,
+    setMessagesTab,
+    selectedClubId,
+    setSelectedClubId,
+    sendClubMessage,
+  } = useSuite();
 
-  const [tab, setTab] = useState<'group' | 'clubs'>('group');
   const [text, setText] = useState('');
+  const [clubText, setClubText] = useState('');
+
+  const activeClub = selectedClubId ? clubs.find((c) => c.id === selectedClubId) : undefined;
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
@@ -17,6 +30,73 @@ export const MessagesScreen: React.FC = () => {
     sendMessage(text, 'chat');
     setText('');
   };
+
+  const handleSendClub = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeClub || !clubText.trim()) return;
+    sendClubMessage(activeClub.id, clubText);
+    setClubText('');
+  };
+
+  // Individual Club Chat Thread View
+  if (messagesTab === 'clubs' && activeClub) {
+    const msgs = clubChats[activeClub.id] ?? [];
+    return (
+      <div className="h-full flex flex-col rp-surface">
+        <header className="px-4 pt-safe pb-3 rp-card border-x-0 border-t-0 shrink-0 flex items-center gap-2.5">
+          <button
+            onClick={() => setSelectedClubId(null)}
+            className="w-10 h-10 rounded-xl rp-subtle flex items-center justify-center cursor-pointer"
+            aria-label="Back to clubs"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div
+            className="w-9 h-9 rounded-xl text-white font-extrabold text-xs flex items-center justify-center shrink-0"
+            style={{ backgroundColor: activeClub.accent }}
+          >
+            {activeClub.name.slice(0, 2).toUpperCase()}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-sm font-extrabold truncate">{activeClub.name}</h1>
+            <div className="text-[11px] rp-muted truncate">{activeClub.memberCount} riders • {activeClub.weeklyRideDay}</div>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto thin-scroll px-4 py-3 space-y-2.5">
+          <div className="rp-card rounded-2xl p-3 text-xs rp-secondary">
+            {activeClub.lastMessage}
+          </div>
+          {msgs.map((m) => (
+            <div key={m.id} className="rounded-2xl px-3.5 py-2.5 text-[13px] bg-orange-500 text-white ml-8">
+              <div className="flex items-center justify-between gap-2 text-[10px] opacity-85 mb-0.5 font-bold">
+                <span>{m.senderName}</span>
+                <span>{formatTimeShort(m.timestamp)}</span>
+              </div>
+              <div className="leading-snug">{m.text}</div>
+            </div>
+          ))}
+        </div>
+
+        <form onSubmit={handleSendClub} className="shrink-0 p-3 rp-card border-x-0 border-b-0 flex items-center gap-2">
+          <input
+            type="text"
+            value={clubText}
+            onChange={(e) => setClubText(e.target.value)}
+            placeholder={`Message ${activeClub.name}…`}
+            className="flex-1 min-h-[48px] px-4 rounded-2xl rp-subtle border rp-border text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
+          />
+          <button
+            type="submit"
+            className="w-12 h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white flex items-center justify-center shrink-0 cursor-pointer"
+            aria-label="Send club message"
+          >
+            <Send className="w-5 h-5" />
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="h-full flex flex-col rp-surface">
@@ -38,17 +118,17 @@ export const MessagesScreen: React.FC = () => {
 
         <div className="grid grid-cols-2 gap-1.5 rp-subtle p-1 rounded-2xl">
           <button
-            onClick={() => setTab('group')}
+            onClick={() => setMessagesTab('group')}
             className={`min-h-[38px] rounded-xl text-xs font-extrabold cursor-pointer ${
-              tab === 'group' ? 'bg-orange-500 text-white' : 'rp-muted'
+              messagesTab === 'group' ? 'bg-orange-500 text-white' : 'rp-muted'
             }`}
           >
             Group Ride ({trip.messages.length})
           </button>
           <button
-            onClick={() => setTab('clubs')}
+            onClick={() => setMessagesTab('clubs')}
             className={`min-h-[38px] rounded-xl text-xs font-extrabold cursor-pointer ${
-              tab === 'clubs' ? 'bg-orange-500 text-white' : 'rp-muted'
+              messagesTab === 'clubs' ? 'bg-orange-500 text-white' : 'rp-muted'
             }`}
           >
             Clubs ({clubs.filter((c) => c.joined).length})
@@ -56,7 +136,7 @@ export const MessagesScreen: React.FC = () => {
         </div>
       </header>
 
-      {tab === 'group' ? (
+      {messagesTab === 'group' ? (
         <>
           <div className="flex-1 overflow-y-auto thin-scroll px-4 py-3 space-y-2.5">
             {/* Quick Pings */}
@@ -129,7 +209,11 @@ export const MessagesScreen: React.FC = () => {
       ) : (
         <main className="flex-1 overflow-y-auto thin-scroll px-4 py-3 space-y-2.5">
           {clubs.map((club) => (
-            <div key={club.id} className="rp-card rounded-2xl p-3.5 flex items-center gap-3">
+            <button
+              key={club.id}
+              onClick={() => setSelectedClubId(club.id)}
+              className="w-full text-left rp-card rounded-2xl p-3.5 flex items-center gap-3 cursor-pointer hover:border-orange-500/40 transition"
+            >
               <div
                 className="w-11 h-11 rounded-2xl text-white font-extrabold text-sm flex items-center justify-center shrink-0"
                 style={{ backgroundColor: club.accent }}
@@ -143,7 +227,7 @@ export const MessagesScreen: React.FC = () => {
                 </div>
                 <div className="text-xs rp-muted truncate mt-0.5">{club.lastMessage}</div>
               </div>
-            </div>
+            </button>
           ))}
         </main>
       )}

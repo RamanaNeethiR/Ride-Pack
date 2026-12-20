@@ -50,6 +50,7 @@ interface NewTripInput {
   selectedVehicleTypes: VehicleType[];
   departureTime: string;
   resolvedRoute?: RouteTemplate | null;
+  customJoinCode?: string;
 }
 
 interface TripContextValue {
@@ -97,7 +98,9 @@ interface TripContextValue {
   reassignMemberVehicle: (memberId: string, vehicleId: string) => void;
   addVehicle: (name: string, plate: string, type: VehicleType) => void;
   updateVehicleDetails: (vehicleId: string, updates: Partial<Pick<Vehicle, 'name' | 'shortLabel' | 'plate' | 'type' | 'fuelPct'>>) => void;
-  joinTripByCode: (code: string) => Promise<boolean>;
+  joinTripByCode: (code: string, opts?: { skipNavigate?: boolean; fallbackCodes?: string[] }) => Promise<boolean>;
+  unreadMessagesCount: number;
+  markMessagesRead: () => void;
   createTrip: (input: NewTripInput) => { joinCode: string; inviteUrl: string };
   resetDemoTrip: () => void;
   toasts: ToastItem[];
@@ -169,6 +172,14 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [userProfile, setUserProfile] = useState<UserProfile | null>(loadStoredUser);
   const [trip, setTrip] = useState<TripState>(() => loadStoredTrip(loadStoredUser()));
   const [activeScreen, setActiveScreen] = useState<ScreenId>('ride');
+  const [readMessagesCount, setReadMessagesCount] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ridepack_read_msgs_v1'));
+      return Number.isFinite(saved) && saved >= 0 ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadStoredTheme);
   const [sunsetTick, setSunsetTick] = useState(0);
@@ -633,6 +644,24 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [isOffline, pushToast, trip.settledPayments]
   );
 
+  const markMessagesRead = useCallback(() => {
+    setReadMessagesCount(trip.messages.length);
+    try {
+      localStorage.setItem('ridepack_read_msgs_v1', String(trip.messages.length));
+    } catch {
+      // ignore storage errors
+    }
+  }, [trip.messages.length]);
+
+  useEffect(() => {
+    if (activeScreen === 'messages' && readMessagesCount !== trip.messages.length) {
+      markMessagesRead();
+    }
+  }, [activeScreen, markMessagesRead, readMessagesCount, trip.messages.length]);
+
+  const unreadMessagesCount =
+    activeScreen === 'messages' ? 0 : Math.max(0, trip.messages.length - readMessagesCount);
+
   const sendMessage = useCallback(
     (text: string, type: ChatMessage['type'] = 'chat', pingIcon?: ChatMessage['pingIcon']) => {
       const trimmed = text.trim();
@@ -671,10 +700,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           return v;
         });
+        const nextMessages = [...prev.messages, msg];
         const nowStr = new Date().toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
         return {
           ...prev,
-          messages: [...prev.messages, msg],
+          messages: nextMessages,
           vehicles: updatedVehicles,
           timeline:
             type === 'ping'
@@ -691,13 +721,22 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
               : prev.timeline,
         };
       });
+      setReadMessagesCount((c) => {
+        const next = Math.max(c + 1, trip.messages.length + 1);
+        try {
+          localStorage.setItem('ridepack_read_msgs_v1', String(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
       if (isOffline) {
         pushToast('Message queued offline', 'warning');
       } else if (type === 'ping') {
         pushToast(`Quick-ping sent to pack: "${trimmed}"`, 'info');
       }
     },
-    [trip.vehicles, currentUser, isOffline, isSimulating, useLiveGps, pushToast]
+      [trip.vehicles, trip.messages.length, currentUser, isOffline, isSimulating, useLiveGps, pushToast]
   );
 
   const toggleVehicleStatus = useCallback(
@@ -751,6 +790,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ...prev,
       routeId: nextRoute.id,
       customRoute: nextRoute,
+      tripName:
+        !prev.tripName?.trim() || prev.tripName.includes('→')
+          ? `${nextRoute.startShort} → ${nextRoute.endShort}`
+          : prev.tripName,
       startPoint: nextRoute.startName,
       endPoint: nextRoute.endName,
       activeGroupStopId:
@@ -907,15 +950,18 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const joinTripByCode = useCallback(
-    async (rawCode: string): Promise<boolean> => {
-      const code = rawCode.trim().toUpperCase();
+    async (rawCode: string, opts?: { skipNavigate?: boolean; fallbackCodes?: string[] }): Promise<boolean> => {
+      const code = rawCode.trim().toUpperCase().replace(/\s+/g, '');
       if (code.length < 4) {
-        pushToast('Enter a valid 6-character join code', 'warning');
+        pushToast('Enter a valid invite code (e.g., MOTO-XXXX)', 'warning');
         return false;
       }
-      if (trip.joinCode && trip.joinCode.toUpperCase() === code) {
-        setActiveScreen('map');
-        pushToast(`Already on trip ${code}!`, 'info');
+      const localCodes = [trip.joinCode, ...(opts?.fallbackCodes ?? [])]
+        .filter((c): c is string => Boolean(c))
+        .map((c) => c.trim().toUpperCase());
+      if (localCodes.includes(code)) {
+        if (!opts?.skipNavigate) setActiveScreen('map');
+        pushToast(`Opening ride ${code}!`, 'info');
         return true;
       }
       if (cloudSyncEnabled) {
@@ -946,7 +992,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 },
               ];
           setTrip({ ...remote, hasActiveTrip: true, members: nextMembers, totalTravelers: nextMembers.length });
-          setActiveScreen('map');
+          if (!opts?.skipNavigate) setActiveScreen('map');
           pushToast(`Joined trip ${code}!`, 'success');
           return true;
         }
@@ -1032,7 +1078,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createTrip = useCallback(
     (input: NewTripInput) => {
       const matched = input.resolvedRoute ?? findMatchingRoute(input.startPoint, input.endPoint);
-      const joinCode = generateJoinCode();
+      const joinCode = input.customJoinCode?.trim().toUpperCase() || generateJoinCode();
       const types: VehicleType[] = input.selectedVehicleTypes.length ? input.selectedVehicleTypes : ['bike', 'car'];
 
       const countVehicles = Math.max(1, Math.min(12, input.totalVehicles));
@@ -1231,6 +1277,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     addVehicle,
     updateVehicleDetails,
     joinTripByCode,
+    unreadMessagesCount,
+    markMessagesRead,
     createTrip,
     resetDemoTrip,
     toasts,

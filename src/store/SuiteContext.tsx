@@ -33,8 +33,16 @@ interface EndedRideSummary {
   riderCount: number;
 }
 
+interface ClubChatMsg {
+  id: string;
+  senderName: string;
+  text: string;
+  timestamp: string;
+}
+
 interface SuitePersisted {
   clubs: RidingClub[];
+  clubChats: Record<string, ClubChatMsg[]>;
   posts: SocialPost[];
   publicRides: PublicRide[];
   rideHistory: RideHistoryItem[];
@@ -67,6 +75,12 @@ interface SuiteContextValue extends SuitePersisted {
   endGroupRide: () => void;
   returnHomeFromSummary: () => void;
   hostPublicRide: (rideName: string, startName: string, endName: string, lat: number, lng: number, distanceKm: number, code: string) => void;
+  joinPublicRide: (ride: PublicRide) => void;
+  messagesTab: 'group' | 'clubs';
+  setMessagesTab: (tab: 'group' | 'clubs') => void;
+  selectedClubId: string | null;
+  setSelectedClubId: (id: string | null) => void;
+  sendClubMessage: (clubId: string, text: string) => void;
   dropSharedPin: (kind: SharedPin['kind'], label: string, lat: number, lng: number) => void;
   broadcastHazard: (kind: HazardAlert['kind'], label: string) => void;
   sendSosAlert: () => void;
@@ -97,6 +111,7 @@ function loadSuite(): SuitePersisted {
       const parsed = JSON.parse(raw) as Partial<SuitePersisted>;
       return {
         clubs: parsed.clubs?.length ? parsed.clubs : SEED_CLUBS,
+        clubChats: parsed.clubChats ?? {},
         posts: parsed.posts?.length ? parsed.posts : SEED_POSTS,
         publicRides: parsed.publicRides?.length ? parsed.publicRides : SEED_PUBLIC_RIDES,
         rideHistory: parsed.rideHistory?.length ? parsed.rideHistory : SEED_RIDE_HISTORY,
@@ -118,6 +133,7 @@ function loadSuite(): SuitePersisted {
   }
   return {
     clubs: SEED_CLUBS,
+    clubChats: {},
     posts: SEED_POSTS,
     publicRides: SEED_PUBLIC_RIDES,
     rideHistory: SEED_RIDE_HISTORY,
@@ -138,13 +154,22 @@ function loadSuite(): SuitePersisted {
 const SuiteContext = createContext<SuiteContextValue | null>(null);
 
 export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { trip, route, currentUser, userProfile, pushToast, sendMessage, setActiveScreen } = useTrip();
+  const { trip, route, currentUser, userProfile, pushToast, sendMessage, setActiveScreen, createTrip } = useTrip();
 
   const [persisted, setPersisted] = useState<SuitePersisted>(loadSuite);
   const [phase, setPhase] = useState<ActiveRidePhase>(() => (trip.hasActiveTrip ? 'hub' : 'hub'));
   const [motoCode, setMotoCode] = useState<string>(() =>
     trip.joinCode?.startsWith('MOTO-') ? trip.joinCode : generateMotoCode('MOTO')
   );
+  const [messagesTab, setMessagesTab] = useState<'group' | 'clubs'>('group');
+  const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
+
+  // Keep motoCode aligned when trip.joinCode is updated to a MOTO-* code
+  useEffect(() => {
+    if (trip.joinCode?.startsWith('MOTO-') && trip.joinCode !== motoCode) {
+      setMotoCode(trip.joinCode);
+    }
+  }, [trip.joinCode, motoCode]);
   const [roomPrivacy, setRoomPrivacy] = useState<RoomPrivacy>('private');
   const [rideStartedAtMs, setRideStartedAtMs] = useState<number | null>(null);
   const [topSpeedThisRide, setTopSpeedThisRide] = useState<number>(0);
@@ -316,6 +341,51 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setPersisted((p) => ({ ...p, publicRides: [pub, ...p.publicRides] }));
     },
     [currentUser.name, persisted.username, userProfile?.name]
+  );
+
+  const joinPublicRide = useCallback(
+    (ride: PublicRide) => {
+      setMotoCode(ride.code);
+      setRoomPrivacy('public');
+      createTrip({
+        tripName: ride.name,
+        startPoint: ride.startName,
+        endPoint: ride.endName,
+        totalTravelers: Math.max(1, ride.riderCount),
+        totalVehicles: Math.max(1, Math.min(4, ride.riderCount)),
+        selectedVehicleTypes: [userProfile?.defaultVehicleType ?? 'bike'],
+        departureTime: '',
+        customJoinCode: ride.code,
+      });
+      setPhase('waiting');
+      setActiveScreen('ride');
+      pushToast(`Entered Waiting Room for "${ride.name}" (${ride.code})`, 'success');
+    },
+    [createTrip, pushToast, setActiveScreen, userProfile?.defaultVehicleType]
+  );
+
+  const sendClubMessage = useCallback(
+    (clubId: string, text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const msg: ClubChatMsg = {
+        id: `cm-${Date.now()}`,
+        senderName: userProfile?.name || currentUser.name,
+        text: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+      setPersisted((p) => ({
+        ...p,
+        clubChats: {
+          ...p.clubChats,
+          [clubId]: [...(p.clubChats[clubId] ?? []), msg],
+        },
+        clubs: p.clubs.map((c) =>
+          c.id === clubId ? { ...c, lastMessage: `${msg.senderName}: ${trimmed}` } : c
+        ),
+      }));
+    },
+    [currentUser.name, userProfile?.name]
   );
 
   const dropSharedPin = useCallback(
@@ -508,6 +578,12 @@ export const SuiteProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         endGroupRide,
         returnHomeFromSummary,
         hostPublicRide,
+        joinPublicRide,
+        messagesTab,
+        setMessagesTab,
+        selectedClubId,
+        setSelectedClubId,
+        sendClubMessage,
         dropSharedPin,
         broadcastHazard,
         sendSosAlert,

@@ -13,6 +13,8 @@ export const SocialScreen: React.FC = () => {
     createClub,
     createPost,
     toggleLikePost,
+    setMessagesTab,
+    setSelectedClubId,
   } = useSuite();
 
   const [tab, setTab] = useState<'feed' | 'clubs'>('clubs');
@@ -124,7 +126,11 @@ export const SocialScreen: React.FC = () => {
                     {club.joined ? 'Joined ✓' : 'Join Club'}
                   </button>
                   <button
-                    onClick={() => setActiveScreen('messages')}
+                    onClick={() => {
+                      setMessagesTab('clubs');
+                      setSelectedClubId(club.id);
+                      setActiveScreen('messages');
+                    }}
                     className="min-h-[42px] rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
                   >
                     <MessageCircle className="w-3.5 h-3.5 text-sky-400" /> Group Chat

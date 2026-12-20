@@ -10,8 +10,8 @@ type DiscoverFilter = 'near' | 'today' | 'all';
 const RADIUS_OPTIONS = [10, 25, 50, 100];
 
 export const DiscoverScreen: React.FC = () => {
-  const { setActiveScreen, trip, route, pushToast } = useTrip();
-  const { publicRides, setRoomPrivacy, setPhase } = useSuite();
+  const { setActiveScreen, trip, route } = useTrip();
+  const { publicRides, setRoomPrivacy, setPhase, joinPublicRide } = useSuite();
 
   const [filter, setFilter] = useState<DiscoverFilter>('all');
   const [radiusKm, setRadiusKm] = useState<number>(25);
@@ -194,7 +194,7 @@ export const DiscoverScreen: React.FC = () => {
                   ))}
                 </div>
                 <button
-                  onClick={() => pushToast(`Joined request sent for "${ride.name}" (${ride.code})`, 'success')}
+                  onClick={() => joinPublicRide(ride)}
                   className="min-h-[40px] px-4 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold cursor-pointer shrink-0"
                 >
                   Join Ride

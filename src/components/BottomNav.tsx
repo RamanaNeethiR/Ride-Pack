@@ -18,7 +18,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const BottomNav: React.FC = () => {
-  const { activeScreen, setActiveScreen, trip } = useTrip();
+  const { activeScreen, setActiveScreen, unreadMessagesCount } = useTrip();
 
   const resolvedActive: ScreenId =
     activeScreen === 'map' || activeScreen === 'setup'
@@ -35,7 +35,7 @@ export const BottomNav: React.FC = () => {
       <div className="grid grid-cols-5 gap-1">
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const active = resolvedActive === id;
-          const badgeCount = id === 'messages' ? trip.messages.length : 0;
+          const badgeCount = id === 'messages' ? unreadMessagesCount : 0;
 
           return (
             <button

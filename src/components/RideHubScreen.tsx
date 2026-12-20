@@ -218,6 +218,7 @@ export const RideHubScreen: React.FC = () => {
       selectedVehicleTypes: [userProfile?.defaultVehicleType ?? 'bike'],
       departureTime: '',
       resolvedRoute: finalRoute,
+      customJoinCode: motoCode,
     });
 
     if (roomPrivacy === 'public' && finalRoute) {
@@ -240,9 +241,9 @@ export const RideHubScreen: React.FC = () => {
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setJoining(true);
-    const ok = await joinTripByCode(joinInput);
+      const joinOk = await joinTripByCode(joinInput, { skipNavigate: true, fallbackCodes: [motoCode] });
     setJoining(false);
-    if (ok) {
+    if (joinOk) {
       setPhase('waiting');
     }
   };
@@ -284,7 +285,7 @@ export const RideHubScreen: React.FC = () => {
             <div className="rp-subtle rounded-2xl p-3">
               <div className="text-[10px] font-bold uppercase rp-muted">Top Speed</div>
               <div className="font-mono-num text-sm font-extrabold text-orange-400 mt-0.5">
-                {endedSummary.topSpeedKmh}
+                {endedSummary.topSpeedKmh} <span className="text-[10px] font-bold">km/h</span>
               </div>
             </div>
           </div>
@@ -731,7 +732,7 @@ export const RideHubScreen: React.FC = () => {
         </p>
       </header>
 
-      <main className="p-4 space-y-3.5 pb-6">
+      <main className="p-4 space-y-3.5 pb-8">
         {/* Primary Actions: Create & Join */}
         <button
           onClick={() => {
@@ -781,7 +782,11 @@ export const RideHubScreen: React.FC = () => {
               <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Active Ride Ready</span>
               <span className="font-mono-num text-[11px] font-bold text-orange-400">{motoCode}</span>
             </div>
-            <div className="text-base font-extrabold truncate">{trip.tripName || `${route.startShort} → ${route.endShort}`}</div>
+            <div className="text-base font-extrabold truncate">
+              {!trip.tripName || trip.tripName.includes('→')
+                ? `${route.startShort} → ${route.endShort}`
+                : trip.tripName}
+            </div>
             <div className="text-xs rp-muted font-mono-num">
               {route.startShort} → {route.endShort} • {route.totalDistanceKm} km • {trip.members.length} riders
             </div>

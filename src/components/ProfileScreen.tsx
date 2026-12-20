@@ -23,6 +23,7 @@ export const ProfileScreen: React.FC = () => {
     toggleDarkMode,
     signOut,
     updateMemberAvatar,
+    setActiveScreen,
     pushToast,
   } = useTrip();
 
@@ -226,16 +227,34 @@ export const ProfileScreen: React.FC = () => {
           </div>
         )}
 
-        {tab === 'posts' && (
-          <div className="space-y-2.5">
-            {posts.slice(0, 3).map((p) => (
-              <div key={p.id} className="rp-card rounded-2xl p-3.5 text-xs space-y-1">
-                <div className="font-bold">{p.routeTag || 'Ride Note'} • <span className="rp-muted font-normal">{p.createdAt}</span></div>
-                <p className="rp-secondary">{p.text}</p>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === 'posts' && (() => {
+          const myPosts = posts.filter(
+            (p) =>
+              (username && p.authorUsername.toLowerCase() === username.toLowerCase()) ||
+              (userProfile?.name && p.authorName.toLowerCase() === userProfile.name.toLowerCase())
+          );
+          return myPosts.length === 0 ? (
+            <div className="rp-card rounded-2xl p-5 text-center space-y-2">
+              <div className="text-sm font-extrabold">No posts yet</div>
+              <p className="text-xs rp-muted">Share a road condition tip, fuel bunk, or scenic stop with the community.</p>
+              <button
+                onClick={() => setActiveScreen('social')}
+                className="min-h-[40px] px-4 rounded-xl bg-orange-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                Create First Post
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {myPosts.map((p) => (
+                <div key={p.id} className="rp-card rounded-2xl p-3.5 text-xs space-y-1">
+                  <div className="font-bold">{p.routeTag || 'Ride Note'} • <span className="rp-muted font-normal">{p.createdAt}</span></div>
+                  <p className="rp-secondary">{p.text}</p>
+                </div>
+              ))}
+            </div>
+          );
+        })()}
 
         {tab === 'media' && (
           <div className="grid grid-cols-3 gap-2">
