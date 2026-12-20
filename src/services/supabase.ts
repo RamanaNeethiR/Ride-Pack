@@ -57,6 +57,104 @@ function formatRelativeLabel(iso: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// 6. AUTHENTICATION (REAL SMS & EMAIL OTP VIA SUPABASE AUTH)
+// ---------------------------------------------------------------------------
+
+/**
+ * Normalizes a mobile number to E.164 format (e.g. "+919845012345").
+ * Preserves explicit leading "+<country>" codes; defaults 10-digit numbers to +91.
+ */
+export function normalizePhoneE164(raw: string): string {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+')) {
+    return `+${digits}`;
+  }
+  if (digits.length === 10) {
+    return `+91${digits}`;
+  }
+  return `+${digits}`;
+}
+
+async function parseSupabaseError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as {
+      msg?: string;
+      message?: string;
+      error_description?: string;
+      error?: string;
+    };
+    return data.msg || data.error_description || data.message || data.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function sendAuthOtp(target: {
+  phone?: string;
+  email?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isCloudSyncConfigured()) {
+    return { ok: false, error: 'Supabase Auth is not configured.' };
+  }
+  try {
+    const payload = target.phone
+      ? { phone: normalizePhoneE164(target.phone), create_user: true }
+      : { email: (target.email || '').trim().toLowerCase(), create_user: true };
+
+    const res = await fetch(`${getBaseUrl()}/auth/v1/otp`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY || '',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const msg = await parseSupabaseError(res, 'Could not send verification code.');
+      return { ok: false, error: msg };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Network error while sending OTP. Please check your connection.' };
+  }
+}
+
+export async function verifyAuthOtp(params: {
+  phone?: string;
+  email?: string;
+  token: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isCloudSyncConfigured()) {
+    return { ok: false, error: 'Supabase Auth is not configured.' };
+  }
+  try {
+    const token = params.token.trim();
+    const payload = params.phone
+      ? { phone: normalizePhoneE164(params.phone), token, type: 'sms' }
+      : { email: (params.email || '').trim().toLowerCase(), token, type: 'email' };
+
+    const res = await fetch(`${getBaseUrl()}/auth/v1/verify`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY || '',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const msg = await parseSupabaseError(res, 'Invalid or expired verification code.');
+      return { ok: false, error: msg };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Network error while verifying code. Please try again.' };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 1. TRIPS
 // ---------------------------------------------------------------------------
 

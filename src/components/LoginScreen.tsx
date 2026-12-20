@@ -1,10 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Camera,
   CheckCircle2,
   KeyRound,
+  Loader2,
   Mail,
   Moon,
   Navigation,
@@ -13,6 +14,12 @@ import {
   Sun,
   User,
 } from 'lucide-react';
+import {
+  isCloudSyncConfigured,
+  normalizePhoneE164,
+  sendAuthOtp,
+  verifyAuthOtp,
+} from '../services/supabase';
 import { useTrip } from '../store/TripContext';
 import type { VehicleType } from '../types';
 import { MemberAvatar, RIDER_EMOJIS, resizeImageToAvatar } from './AvatarPickerModal';
@@ -24,6 +31,7 @@ function generateDemoOtp(): string {
 
 export const LoginScreen: React.FC = () => {
   const { signIn, isDark, toggleDarkMode, pushToast } = useTrip();
+  const isLiveAuth = isCloudSyncConfigured();
 
   // Step 1: Verify identity FIRST; Step 2: Rider profile & optional photo/emoji
   const [step, setStep] = useState<1 | 2>(1);
@@ -34,6 +42,16 @@ export const LoginScreen: React.FC = () => {
   const [generatedOtp, setGeneratedOtp] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [isVerified, setIsVerified] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resendCooldown]);
 
   // Step 2 profile details
   const [name, setName] = useState('');
@@ -51,10 +69,12 @@ export const LoginScreen: React.FC = () => {
     setError('');
     setOtpSent(false);
     setOtpInput('');
+    setGeneratedOtp('');
     setIsVerified(false);
+    setResendCooldown(0);
   };
 
-  const handleSendCode = () => {
+  const handleSendCode = async () => {
     setError('');
     if (method === 'phone') {
       if (phone.replace(/\D/g, '').length < 10) {
@@ -68,24 +88,73 @@ export const LoginScreen: React.FC = () => {
         return;
       }
     }
+
+    if (isLiveAuth) {
+      setBusy(true);
+      const res = await sendAuthOtp(
+        method === 'phone'
+          ? { phone: normalizePhoneE164(phone) }
+          : { email: email.trim().toLowerCase() }
+      );
+      setBusy(false);
+      if (!res.ok) {
+        setError(res.error || 'Could not send verification code. Check your Supabase Auth provider setup.');
+        return;
+      }
+      setGeneratedOtp('');
+      setOtpSent(true);
+      setOtpInput('');
+      setResendCooldown(30);
+      pushToast(
+        method === 'phone'
+          ? `OTP sent via SMS to ${normalizePhoneE164(phone)}`
+          : `OTP sent to ${email.trim().toLowerCase()}`,
+        'success'
+      );
+      return;
+    }
+
+    // Local/dev fallback when no SMS/Email provider keys are configured
     const code = generateDemoOtp();
     setGeneratedOtp(code);
     setOtpSent(true);
     setOtpInput('');
-    pushToast(`Verification code sent: ${code} (demo mode)`, 'info');
+    setResendCooldown(15);
+    pushToast(`Local preview code: ${code} (connect Supabase Auth for real SMS/Email)`, 'info');
   };
 
-  const handleVerify = (e: React.FormEvent) => {
+  const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     if (!otpSent) {
-      handleSendCode();
+      await handleSendCode();
       return;
     }
-    if (otpInput.trim() !== generatedOtp) {
-      setError('Incorrect 6-digit code. Please enter the verification code shown above.');
+    const cleanToken = otpInput.trim();
+    if (cleanToken.length !== 6) {
+      setError('Please enter the 6-digit verification code.');
       return;
     }
+
+    if (isLiveAuth) {
+      setBusy(true);
+      const res = await verifyAuthOtp({
+        ...(method === 'phone'
+          ? { phone: normalizePhoneE164(phone) }
+          : { email: email.trim().toLowerCase() }),
+        token: cleanToken,
+      });
+      setBusy(false);
+      if (!res.ok) {
+        setError(res.error || 'Invalid or expired verification code.');
+        return;
+      }
+    } else if (cleanToken !== generatedOtp) {
+      setError('Incorrect 6-digit code. Please enter the preview code shown above.');
+      return;
+    }
+
     setIsVerified(true);
     setStep(2);
     pushToast(
@@ -269,19 +338,43 @@ export const LoginScreen: React.FC = () => {
 
               {otpSent && (
                 <div className="space-y-3 animate-fade-up pt-1">
-                  <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Code Sent
+                  {isLiveAuth ? (
+                    <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          {method === 'phone' ? 'SMS OTP Sent' : 'Email OTP Sent'}
+                        </div>
+                        <div className="text-[11px] rp-muted mt-0.5 truncate">
+                          {method === 'phone'
+                            ? `Check messages on ${normalizePhoneE164(phone)}`
+                            : `Check inbox at ${email.trim().toLowerCase()}`}
+                        </div>
                       </div>
-                      <div className="text-[10px] rp-muted mt-0.5">
-                        Demo code (connect SMS/OAuth backend for live)
-                      </div>
+                      <button
+                        type="button"
+                        disabled={busy || resendCooldown > 0}
+                        onClick={handleSendCode}
+                        className="shrink-0 text-[11px] font-bold text-orange-500 disabled:rp-muted cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {resendCooldown > 0 ? `Resend ${resendCooldown}s` : 'Resend'}
+                      </button>
                     </div>
-                    <span className="font-mono-num text-base font-extrabold tracking-widest bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
-                      {generatedOtp}
-                    </span>
-                  </div>
+                  ) : (
+                    <div className="rounded-2xl bg-emerald-500/12 border border-emerald-500/30 px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Local Preview Code
+                        </div>
+                        <div className="text-[10px] rp-muted mt-0.5">
+                          No SMS/Email backend connected — add Supabase Auth keys for real network delivery
+                        </div>
+                      </div>
+                      <span className="font-mono-num text-base font-extrabold tracking-widest bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-emerald-500/30 text-emerald-700 dark:text-emerald-300">
+                        {generatedOtp}
+                      </span>
+                    </div>
+                  )}
 
                   <div>
                     <label htmlFor="rp-otp" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
@@ -293,6 +386,7 @@ export const LoginScreen: React.FC = () => {
                         id="rp-otp"
                         type="text"
                         inputMode="numeric"
+                        autoComplete="one-time-code"
                         maxLength={6}
                         value={otpInput}
                         onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -315,9 +409,15 @@ export const LoginScreen: React.FC = () => {
           <div className="shrink-0 px-4 pt-3 pb-safe rp-card border-x-0 border-b-0 shadow-[0_-6px_24px_rgba(15,23,42,0.08)]">
             <button
               type="submit"
-              className="min-h-[54px] w-full rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-[15px] font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25 cursor-pointer active:scale-[0.98] transition"
+              disabled={busy}
+              className="min-h-[54px] w-full rounded-2xl bg-orange-500 hover:bg-orange-600 disabled:opacity-65 text-white text-[15px] font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25 cursor-pointer active:scale-[0.98] transition"
             >
-              {!otpSent ? (
+              {busy ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  {!otpSent ? 'Sending OTP…' : 'Verifying…'}
+                </>
+              ) : !otpSent ? (
                 <>
                   Send Verification Code <ArrowRight className="w-5 h-5" />
                 </>

@@ -27,7 +27,14 @@ To enable real cross-phone sync for **trips, riding clubs, community posts, club
 3. Copy `.env.example` to `.env` and fill `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (or add both as GitHub Actions secrets for APK/IPA builds).
 4. Without Supabase keys, RidePack starts completely fresh and stores everything locally on your device (`Local Only`).
 
-*(For production SMS OTP & Google OAuth, wire up Supabase Auth or Firebase Auth.)*
+### Real Phone SMS & Email OTP (Supabase Auth)
+
+When `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set, `LoginScreen` automatically switches from local preview mode to **real Supabase Auth OTP** (`/auth/v1/otp` & `/auth/v1/verify`) and **never displays OTP codes on screen**:
+
+- **Phone SMS OTP:** In Supabase → **Authentication → Providers → Phone**, enable Phone Auth and connect an SMS provider (**Twilio** or **MSG91** for India `+91`).
+- **Gmail / Email OTP:** In Supabase → **Authentication → Providers → Email**, enable Email OTP, and under **Authentication → Email Templates → Magic Link / Sign In**, include `{{ .Token }}` so users receive a 6-digit verification code directly in their inbox.
+
+*(Without Supabase keys configured, RidePack displays a clearly labeled local preview code so you can test the login flow offline.)*
 
 ## Signed Release Android APK (Optional)
 
