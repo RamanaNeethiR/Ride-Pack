@@ -9,7 +9,8 @@ import type { PublicRide, RidingClub, SocialPost, TripState } from '../types';
  */
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined;
 
 export interface CloudClubMessage {
   id: string;
@@ -27,18 +28,26 @@ function getBaseUrl(): string {
   return (SUPABASE_URL || '').replace(/\/$/, '');
 }
 
+function getAuthHeaders(): Record<string, string> {
+  const key = SUPABASE_ANON_KEY || '';
+  const headers: Record<string, string> = { apikey: key };
+  // Legacy anon keys are JWTs (eyJ...); new sb_publishable_ keys must only be sent in `apikey`
+  if (key.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
+}
+
 function getReadHeaders(): HeadersInit {
   return {
-    apikey: SUPABASE_ANON_KEY || '',
-    Authorization: `Bearer ${SUPABASE_ANON_KEY || ''}`,
+    ...getAuthHeaders(),
     Accept: 'application/json',
   };
 }
 
 function getWriteHeaders(prefer = 'resolution=merge-duplicates,return=minimal'): HeadersInit {
   return {
-    apikey: SUPABASE_ANON_KEY || '',
-    Authorization: `Bearer ${SUPABASE_ANON_KEY || ''}`,
+    ...getAuthHeaders(),
     'Content-Type': 'application/json',
     Prefer: prefer,
   };
@@ -119,7 +128,7 @@ export async function sendAuthOtp(target: {
     const res = await fetch(url, {
       method: 'POST',
       headers: {
-        apikey: SUPABASE_ANON_KEY || '',
+        ...getAuthHeaders(),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
@@ -152,7 +161,7 @@ export async function verifyAuthOtp(params: {
     const res = await fetch(`${getBaseUrl()}/auth/v1/verify`, {
       method: 'POST',
       headers: {
-        apikey: SUPABASE_ANON_KEY || '',
+        ...getAuthHeaders(),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
