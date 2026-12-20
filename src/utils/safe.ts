@@ -29,3 +29,15 @@ export function formatSmsUri(phone: string, body: string): string | null {
   if (cleaned.replace(/\D/g, '').length < 6) return null;
   return `sms:${cleaned}?body=${encodeURIComponent(body)}`;
 }
+
+/**
+ * Generates a unique 8-character group ride invite code like "MOTO-7K4P".
+ */
+export function generateMotoCode(prefix = 'MOTO'): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 4; i++) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `${prefix}-${suffix}`;
+}

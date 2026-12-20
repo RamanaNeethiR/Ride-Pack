@@ -2,7 +2,126 @@ export type VehicleType = 'bike' | 'car' | 'suv';
 
 export type VehicleStatus = 'moving' | 'stopped' | 'fuel' | 'break' | 'alert';
 
-export type ScreenId = 'map' | 'stops' | 'expenses' | 'crew' | 'setup';
+export type ScreenId =
+  | 'ride'
+  | 'discover'
+  | 'social'
+  | 'messages'
+  | 'profile'
+  | 'map'
+  | 'stops'
+  | 'expenses'
+  | 'crew'
+  | 'setup';
+
+export type RoomPrivacy = 'private' | 'public';
+
+export type ActiveRidePhase = 'hub' | 'create' | 'join' | 'waiting' | 'live' | 'ended';
+
+export type DrivingAvatarStyle = 'sportbike' | 'cruiser' | 'adventure' | 'car' | 'suv' | 'helmet';
+
+export interface TurnStep {
+  instruction: string;
+  distanceM: number;
+  maneuverType: string;
+  modifier?: string;
+}
+
+export interface WeatherInfo {
+  tempC: number;
+  condition: string;
+  rainChancePct: number;
+  windKmh: number;
+  isRainy: boolean;
+  icon: 'sun' | 'cloud' | 'rain' | 'storm';
+}
+
+export interface SharedPin {
+  id: string;
+  kind: 'fuel' | 'food' | 'photo';
+  label: string;
+  lat: number;
+  lng: number;
+  addedBy: string;
+  createdAt: string;
+}
+
+export interface HazardAlert {
+  id: string;
+  kind: 'pothole' | 'accident' | 'police' | 'rain' | 'rail' | 'speed';
+  label: string;
+  reportedBy: string;
+  lat?: number;
+  lng?: number;
+  createdAt: string;
+}
+
+export interface PublicRide {
+  id: string;
+  code: string;
+  name: string;
+  leaderName: string;
+  leaderUsername: string;
+  startName: string;
+  endName: string;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+  riderCount: number;
+  maxRiders: number;
+  when: 'today' | 'tomorrow' | 'weekend';
+  timeLabel: string;
+  tags: string[];
+}
+
+export interface RidingClub {
+  id: string;
+  name: string;
+  city: string;
+  memberCount: number;
+  weeklyRideDay: string;
+  reminderEnabled: boolean;
+  joined: boolean;
+  description: string;
+  accent: string;
+  lastMessage: string;
+}
+
+export interface SocialPost {
+  id: string;
+  authorName: string;
+  authorUsername: string;
+  authorEmoji: string;
+  createdAt: string;
+  text: string;
+  routeTag?: string;
+  distanceKm?: number;
+  likes: number;
+  likedByMe?: boolean;
+  comments: number;
+  accentFrom: string;
+  accentTo: string;
+}
+
+export interface RideHistoryItem {
+  id: string;
+  rideName: string;
+  routeLabel: string;
+  dateLabel: string;
+  durationLabel: string;
+  distanceKm: number;
+  topSpeedKmh: number;
+  riderCount: number;
+}
+
+export interface RideUtilities {
+  trafficEnabled: boolean;
+  weatherEnabled: boolean;
+  voiceNavEnabled: boolean;
+  roadAlertsEnabled: boolean;
+  batterySaver: boolean;
+  autoReconnect: boolean;
+}
 
 export type SheetSnap = 'peek' | 'half' | 'full';
 
@@ -140,12 +259,22 @@ export interface TimelineEvent {
 
 export interface UserProfile {
   name: string;
+  username?: string;
   authMethod: 'gmail' | 'phone';
   verified: boolean;
   phone?: string;
   email?: string;
   avatarPhoto?: string;
   avatarEmoji?: string;
+  drivingAvatar?: DrivingAvatarStyle;
+  bio?: string;
+  joinedDate?: string;
+  ridesHosted?: number;
+  rating?: number;
+  kmTracked?: number;
+  qualifyingRides?: number;
+  followersCount?: number;
+  followingCount?: number;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
   defaultVehicleType: VehicleType;

@@ -154,7 +154,7 @@ function loadStoredTheme(): ThemeMode {
   } catch {
     // ignore
   }
-  return 'light';
+  return 'dark';
 }
 
 const AVATAR_COLORS = ['#2563eb', '#f97316', '#0d9488', '#8b5cf6', '#ec4899', '#ea580c', '#3b82f6', '#14b8a6'];
@@ -168,11 +168,7 @@ const VEHICLE_PRESETS: Record<VehicleType, string[]> = {
 export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(loadStoredUser);
   const [trip, setTrip] = useState<TripState>(() => loadStoredTrip(loadStoredUser()));
-  const [activeScreen, setActiveScreen] = useState<ScreenId>(() => {
-    const user = loadStoredUser();
-    const initialTrip = loadStoredTrip(user);
-    return initialTrip.hasActiveTrip ? 'map' : 'setup';
-  });
+  const [activeScreen, setActiveScreen] = useState<ScreenId>('ride');
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadStoredTheme);
   const [sunsetTick, setSunsetTick] = useState(0);
@@ -744,8 +740,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDismissedAlertIds([]);
       setFocusedVehicleId(null);
       setIsOfflineRaw(false);
-      setActiveScreen('setup');
-      pushToast(`Welcome, ${cleaned.name}! Set up your new trip.`, 'success');
+      setActiveScreen('ride');
+      pushToast(`Welcome, ${cleaned.name}! Ready to ride.`, 'success');
     },
     [pushToast]
   );

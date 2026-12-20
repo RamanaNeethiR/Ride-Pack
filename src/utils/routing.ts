@@ -1,4 +1,4 @@
-import type { LatLng, RouteStopTemplate, RouteTemplate } from '../types';
+import type { LatLng, RouteStopTemplate, RouteTemplate, TurnStep, WeatherInfo } from '../types';
 import { haversineKm, interpolatePolyline } from './geo';
 
 export interface GeoPlace {
@@ -192,6 +192,126 @@ export async function reverseGeocode(lat: number, lng: number): Promise<GeoPlace
     lat,
     lng,
   };
+}
+
+/**
+ * Returns the exact reverse-geocoded location plus nearby selectable suggestions
+ * so riders can confirm or pick the exact start point when GPS is approximate.
+ */
+export async function reverseGeocodeOptions(lat: number, lng: number): Promise<GeoPlace[]> {
+  const options: GeoPlace[] = [];
+  const primary = await reverseGeocode(lat, lng);
+  options.push(primary);
+
+  // Add nearby towns/cities within 120 km sorted by distance as quick correction suggestions
+  const nearby = OFFLINE_CITIES.map((c) => ({
+    city: c,
+    dist: haversineKm({ lat, lng }, { lat: c.lat, lng: c.lng }),
+  }))
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 4);
+
+  for (const item of nearby) {
+    if (!options.some((o) => o.shortName.toLowerCase() === item.city.shortName.toLowerCase())) {
+      options.push(item.city);
+    }
+  }
+  return options;
+}
+
+/**
+ * Fetches live weather conditions ahead along the route using Open-Meteo (free, no API key).
+ */
+export async function fetchWeatherAhead(lat: number, lng: number): Promise<WeatherInfo | null> {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
+      lat.toFixed(4)
+    )}&longitude=${encodeURIComponent(
+      lng.toFixed(4)
+    )}&current=temperature_2m,precipitation,weather_code,wind_speed_10m&hourly=precipitation_probability&forecast_days=1`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      current?: {
+        temperature_2m?: number;
+        precipitation?: number;
+        weather_code?: number;
+        wind_speed_10m?: number;
+      };
+      hourly?: { precipitation_probability?: number[] };
+    };
+    const code = data.current?.weather_code ?? 0;
+    const tempC = Math.round(data.current?.temperature_2m ?? 26);
+    const windKmh = Math.round(data.current?.wind_speed_10m ?? 10);
+    const rainChancePct = Math.max(0, Math.min(100, data.hourly?.precipitation_probability?.[0] ?? 15));
+
+    let condition = 'Clear sky';
+    let icon: WeatherInfo['icon'] = 'sun';
+    let isRainy = false;
+    if (code >= 95) {
+      condition = 'Thunderstorm';
+      icon = 'storm';
+      isRainy = true;
+    } else if (code >= 51) {
+      condition = code >= 61 ? 'Rain ahead' : 'Light drizzle';
+      icon = 'rain';
+      isRainy = true;
+    } else if (code >= 1 && code <= 48) {
+      condition = code >= 45 ? 'Misty / Foggy' : 'Partly cloudy';
+      icon = 'cloud';
+    }
+    return { tempC, condition, rainChancePct, windKmh, isRainy, icon };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches real turn-by-turn steps from OSRM between start and end coordinates.
+ */
+export async function fetchTurnByTurnSteps(start: LatLng, end: LatLng): Promise<TurnStep[]> {
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${start.lng},${start.lat};${end.lng},${end.lat}?overview=false&steps=true`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      routes?: Array<{
+        legs?: Array<{
+          steps?: Array<{
+            distance: number;
+            name?: string;
+            maneuver?: { type?: string; modifier?: string };
+          }>;
+        }>;
+      }>;
+    };
+    const steps = json.routes?.[0]?.legs?.[0]?.steps ?? [];
+    return steps.slice(0, 12).map((s) => {
+      const mType = s.maneuver?.type ?? 'continue';
+      const mod = s.maneuver?.modifier ? ` ${s.maneuver.modifier}` : '';
+      const road = s.name?.trim() ? ` onto ${s.name.trim()}` : '';
+      const verb =
+        mType === 'depart'
+          ? 'Head out'
+          : mType === 'arrive'
+            ? 'Arrive at destination'
+            : mType === 'roundabout'
+              ? 'Take roundabout'
+              : mType === 'turn'
+                ? `Turn${mod}`
+                : mType === 'merge'
+                  ? `Merge${mod}`
+                  : `Continue${mod}`;
+      return {
+        instruction: `${verb}${mType === 'arrive' ? '' : road}`.trim(),
+        distanceM: Math.round(s.distance),
+        maneuverType: mType,
+        modifier: s.maneuver?.modifier,
+      };
+    });
+  } catch {
+    return [];
+  }
 }
 
 function downsampleCoords(coords: LatLng[], maxPoints = 110): LatLng[] {

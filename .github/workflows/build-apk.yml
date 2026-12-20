@@ -93,7 +93,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: RidePack Android APK (Latest)
+          name: RidePack Android & iOS Builds (Latest)
           body: |
             Installable Android APK for **RidePack** built automatically from commit `${{ github.sha }}`.
 
