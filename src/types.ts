@@ -83,6 +83,8 @@ export interface Vehicle {
   fuelRangeKm: number;
   fuelPct: number;
   headingDeg: number;
+  liveLat?: number;
+  liveLng?: number;
   isCurrentUserVehicle?: boolean;
 }
 
@@ -103,6 +105,7 @@ export interface Expense {
   createdAt: string; // ISO string
   pendingSync?: boolean;
   note?: string;
+  receiptPhoto?: string; // optional resized receipt image
 }
 
 export interface SettlementPayment {

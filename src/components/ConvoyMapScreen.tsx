@@ -34,6 +34,7 @@ import {
   formatTimeShort,
   interpolatePolyline,
 } from '../utils/geo';
+import { escapeHtml } from '../utils/safe';
 import { AvatarPickerModal, MemberAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
@@ -42,15 +43,15 @@ function createVehicleMarkerHtml(
   driver: Member | undefined,
   isMine: boolean
 ): string {
-  const driverName = driver?.name ?? vehicle.shortLabel;
+  const safeDriverName = escapeHtml(driver?.name ?? vehicle.shortLabel);
   const meta = VEHICLE_META[vehicle.type];
   const isStopped = vehicle.status !== 'moving';
   const bg = isStopped ? '#EF4444' : meta.color;
   const speedText = isStopped ? 'STOP' : `${Math.round(vehicle.speedKmh)}`;
   const avatarPart = driver?.avatarPhoto
-    ? `<img src="${driver.avatarPhoto}" alt="" style="width:18px;height:18px;border-radius:9999px;object-fit:cover;border:1px solid white;flex-shrink:0;" />`
+    ? `<img src="${escapeHtml(driver.avatarPhoto)}" alt="" style="width:18px;height:18px;border-radius:9999px;object-fit:cover;border:1px solid white;flex-shrink:0;" />`
     : driver?.avatarEmoji
-      ? `<span style="font-size:13px;line-height:1;">${driver.avatarEmoji}</span>`
+      ? `<span style="font-size:13px;line-height:1;">${escapeHtml(driver.avatarEmoji)}</span>`
       : vehicle.type === 'bike'
         ? `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/></svg>`
         : vehicle.type === 'suv'
@@ -66,7 +67,7 @@ function createVehicleMarkerHtml(
         <span style="font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;letter-spacing:-0.02em;">${speedText}</span>
       </div>
       <div style="margin-top:2px;background:rgba(15,23,42,0.9);color:white;font-size:10px;font-weight:700;padding:1.5px 6px;border-radius:6px;white-space:nowrap;width:max-content;box-shadow:0 2px 6px rgba(0,0,0,0.3);">
-        ${driverName}${isMine ? ' (You)' : ''}
+        ${safeDriverName}${isMine ? ' (You)' : ''}
       </div>
     </div>
   `;
@@ -83,6 +84,8 @@ export const ConvoyMapScreen: React.FC = () => {
     setIsOffline,
     isSimulating,
     setIsSimulating,
+    useLiveGps,
+    setUseLiveGps,
     sheetSnap,
     setSheetSnap,
     focusedVehicleId,
@@ -226,7 +229,7 @@ export const ConvoyMapScreen: React.FC = () => {
     const startPt = latLngs[0];
     const startIcon = L.divIcon({
       className: 'ridepack-div-icon',
-      html: `<div style="display:inline-flex;align-items:center;width:max-content;transform:translate(-50%,-50%);background:#10b981;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:9999px;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;">A • ${route.startShort}</div>`,
+      html: `<div style="display:inline-flex;align-items:center;width:max-content;transform:translate(-50%,-50%);background:#10b981;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:9999px;border:2.5px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;">A • ${escapeHtml(route.startShort)}</div>`,
       iconSize: [0, 0],
     });
     L.marker(startPt, { icon: startIcon }).addTo(layer);
@@ -235,7 +238,7 @@ export const ConvoyMapScreen: React.FC = () => {
     const endPt = latLngs[latLngs.length - 1];
     const endIcon = L.divIcon({
       className: 'ridepack-div-icon',
-      html: `<div style="display:inline-flex;align-items:center;width:max-content;transform:translate(-50%,-50%);background:#0f172a;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:9999px;border:2.5px solid #f97316;box-shadow:0 4px 12px rgba(0,0,0,0.35);white-space:nowrap;">B • ${route.endShort}</div>`,
+      html: `<div style="display:inline-flex;align-items:center;width:max-content;transform:translate(-50%,-50%);background:#0f172a;color:#fff;font-size:11px;font-weight:800;padding:4px 10px;border-radius:9999px;border:2.5px solid #f97316;box-shadow:0 4px 12px rgba(0,0,0,0.35);white-space:nowrap;">B • ${escapeHtml(route.endShort)}</div>`,
       iconSize: [0, 0],
     });
     L.marker(endPt, { icon: endIcon }).addTo(layer);
@@ -246,7 +249,7 @@ export const ConvoyMapScreen: React.FC = () => {
         className: 'ridepack-div-icon',
         html: `<div style="display:inline-flex;flex-direction:column;align-items:center;width:max-content;transform:translate(-50%,-95%);">
           <div style="background:#f59e0b;color:#0f172a;font-size:10px;font-weight:800;padding:3px 9px;border-radius:9999px;border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,0.28);white-space:nowrap;width:max-content;">
-            ★ ${activeGroupStop.name.split(' ').slice(0, 2).join(' ')}
+            ★ ${escapeHtml(activeGroupStop.name.split(' ').slice(0, 2).join(' '))}
           </div>
           <div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #f59e0b;"></div>
         </div>`,
@@ -285,7 +288,10 @@ export const ConvoyMapScreen: React.FC = () => {
     const vehiclePoints: [number, number][] = [];
 
     for (const v of trip.vehicles) {
-      const { point } = interpolatePolyline(route.coordinates, v.progress);
+      const point =
+        useLiveGps && v.isCurrentUserVehicle && v.liveLat !== undefined && v.liveLng !== undefined
+          ? { lat: v.liveLat, lng: v.liveLng }
+          : interpolatePolyline(route.coordinates, v.progress).point;
       vehiclePoints.push([point.lat, point.lng]);
       const driver = memberById[v.driverId];
       const html = createVehicleMarkerHtml(v, driver, v.id === myVehicle?.id);
@@ -530,6 +536,16 @@ export const ConvoyMapScreen: React.FC = () => {
           title="Recenter pack"
         >
           <Crosshair className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+        </button>
+        <button
+          onClick={() => setUseLiveGps(!useLiveGps)}
+          className={`glass-pill w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer hover:scale-105 transition ${
+            useLiveGps ? 'ring-2 ring-emerald-500 bg-emerald-500/20' : ''
+          }`}
+          aria-label={useLiveGps ? 'Using real phone GPS' : 'Switch to real phone GPS'}
+          title={useLiveGps ? 'Real GPS Active (tap for demo mode)' : 'Use Real Phone GPS'}
+        >
+          <Navigation className={`w-5 h-5 ${useLiveGps ? 'text-emerald-500' : 'text-slate-600 dark:text-slate-300'}`} />
         </button>
         <button
           onClick={() => setIsSimulating(!isSimulating)}

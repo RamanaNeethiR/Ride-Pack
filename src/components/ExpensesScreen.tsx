@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   BedDouble,
+  Camera,
   Check,
   CheckCircle2,
   CloudOff,
   Fuel,
+  MessageCircle,
   Milestone,
+  Pencil,
   Plus,
   Receipt,
   Trash2,
@@ -16,10 +19,10 @@ import {
   X,
 } from 'lucide-react';
 import { useTrip } from '../store/TripContext';
-import type { ExpenseCategory, SplitType } from '../types';
+import type { Expense, ExpenseCategory, SplitType } from '../types';
 import { computeBalances, getUserShareInExpense, simplifyDebts, splitEqually } from '../utils/expenses';
 import { formatCurrency, formatTimeShort } from '../utils/geo';
-import { MemberAvatar } from './AvatarPickerModal';
+import { MemberAvatar, resizeImageToAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 const CATEGORY_META: Record<
@@ -64,12 +67,18 @@ export const ExpensesScreen: React.FC = () => {
     currentUser,
     isOffline,
     addExpense,
+    updateExpense,
     deleteExpense,
     toggleSettlementPaid,
+    pushToast,
   } = useTrip();
 
   const [view, setView] = useState<'feed' | 'settle'>('feed');
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [receiptPhoto, setReceiptPhoto] = useState<string | undefined>(undefined);
+  const [previewReceipt, setPreviewReceipt] = useState<string | null>(null);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
 
   // Add Expense form state
   const [amountInput, setAmountInput] = useState('');
@@ -108,6 +117,7 @@ export const ExpensesScreen: React.FC = () => {
   );
 
   const openAddSheet = () => {
+    setEditingExpenseId(null);
     setAmountInput('');
     setTitle('');
     setCategory('fuel');
@@ -116,8 +126,58 @@ export const ExpensesScreen: React.FC = () => {
     setSelectedMemberIds(trip.members.map((m) => m.id));
     setSelectedVehicleIds(currentUser.vehicleId ? [currentUser.vehicleId] : []);
     setCustomAmounts({});
+    setReceiptPhoto(undefined);
     setFormError('');
     setSheetOpen(true);
+  };
+
+  const openEditSheet = (exp: Expense) => {
+    setEditingExpenseId(exp.id);
+    setAmountInput(String(exp.amount));
+    setTitle(exp.title);
+    setCategory(exp.category);
+    setPaidById(exp.paidById);
+    setSplitType(exp.splitType);
+    setSelectedMemberIds(exp.splits.map((s) => s.memberId));
+    setSelectedVehicleIds(exp.vehicleIds ?? (currentUser.vehicleId ? [currentUser.vehicleId] : []));
+    const customMap: Record<string, string> = {};
+    for (const s of exp.splits) customMap[s.memberId] = String(s.amount);
+    setCustomAmounts(customMap);
+    setReceiptPhoto(exp.receiptPhoto);
+    setFormError('');
+    setSheetOpen(true);
+  };
+
+  const handleReceiptChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToAvatar(file);
+      setReceiptPhoto(dataUrl);
+      pushToast('Receipt photo attached!', 'success');
+    } catch {
+      pushToast('Could not read receipt image', 'warning');
+    }
+    e.target.value = '';
+  };
+
+  const shareSettleSummaryWhatsApp = () => {
+    const lines = [
+      `RidePack Expense Summary — ${trip.tripName || 'Trip'}`,
+      `Total Spend: ${formatCurrency(totalSpend)} (${trip.members.length} travelers)`,
+      '',
+      simplifiedDebts.length === 0
+        ? 'Everyone is settled up!'
+        : 'Simplified Payments:',
+      ...simplifiedDebts.map((d) => {
+        const f = memberById[d.fromMemberId]?.name ?? 'Member';
+        const t = memberById[d.toMemberId]?.name ?? 'Member';
+        return `• ${f} pays ${t} ${formatCurrency(d.amount)}`;
+      }),
+    ];
+    const url = `https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    pushToast('Opening WhatsApp summary', 'info');
   };
 
   const toggleMember = (id: string) => {
@@ -184,7 +244,7 @@ export const ExpensesScreen: React.FC = () => {
         .filter((s) => s.amount > 0);
     }
 
-    addExpense({
+    const payload = {
       title: title.trim(),
       amount: parsedAmount,
       category,
@@ -192,8 +252,15 @@ export const ExpensesScreen: React.FC = () => {
       splitType,
       splits,
       vehicleIds,
-    });
+      receiptPhoto,
+    };
+    if (editingExpenseId) {
+      updateExpense(editingExpenseId, payload);
+    } else {
+      addExpense(payload);
+    }
     setSheetOpen(false);
+    setEditingExpenseId(null);
   };
 
   return (
@@ -342,10 +409,19 @@ export const ExpensesScreen: React.FC = () => {
                         </span>
                         <span>•</span>
                         <span>{formatTimeShort(exp.createdAt)}</span>
+                        {exp.receiptPhoto && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewReceipt(exp.receiptPhoto ?? null)}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-blue-600 dark:text-blue-400 underline cursor-pointer"
+                          >
+                            <Camera className="w-3 h-3" /> Receipt
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <div className="text-right shrink-0 flex items-center gap-1.5">
+                    <div className="text-right shrink-0 flex items-center gap-1">
                       <div>
                         <div className="text-[10px] font-semibold rp-muted">
                           {Math.abs(netOnThis) < 0.5 ? 'No share' : iPaid ? 'You lent' : 'Your share'}
@@ -364,6 +440,15 @@ export const ExpensesScreen: React.FC = () => {
                       </div>
 
                       <button
+                        onClick={() => openEditSheet(exp)}
+                        className="p-2 rounded-xl rp-muted hover:text-orange-500 hover:bg-orange-500/10 transition cursor-pointer"
+                        aria-label={`Edit ${exp.title}`}
+                        title="Edit expense"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
                         onClick={() => deleteExpense(exp.id)}
                         className="p-2 rounded-xl rp-muted hover:text-red-500 hover:bg-red-500/10 transition cursor-pointer"
                         aria-label={`Delete ${exp.title}`}
@@ -380,8 +465,16 @@ export const ExpensesScreen: React.FC = () => {
         ) : (
           /* Settle Up View */
           <div className="space-y-3 pt-1">
-            <div className="text-[11px] font-bold uppercase tracking-wider rp-muted">
-              Simplified Transfers (Fewest Payments)
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider rp-muted">
+                Simplified Transfers (Fewest Payments)
+              </div>
+              <button
+                onClick={shareSettleSummaryWhatsApp}
+                className="min-h-[36px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition shrink-0"
+              >
+                <MessageCircle className="w-3.5 h-3.5" /> Share Summary
+              </button>
             </div>
 
             {simplifiedDebts.length === 0 ? (
@@ -735,6 +828,45 @@ export const ExpensesScreen: React.FC = () => {
                 </div>
               </div>
 
+              {/* Optional Receipt Photo */}
+              <div className="flex items-center justify-between gap-2 rp-subtle rounded-2xl p-2.5 border rp-border">
+                <input
+                  ref={receiptInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleReceiptChange}
+                  className="hidden"
+                />
+                <div className="flex items-center gap-2 min-w-0">
+                  {receiptPhoto ? (
+                    <img src={receiptPhoto} alt="Receipt" className="w-10 h-10 rounded-xl object-cover border rp-border shrink-0" />
+                  ) : (
+                    <Camera className="w-5 h-5 rp-muted shrink-0 ml-1" />
+                  )}
+                  <span className="text-xs font-semibold truncate">
+                    {receiptPhoto ? 'Receipt attached' : 'Attach receipt photo (optional)'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {receiptPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setReceiptPhoto(undefined)}
+                      className="text-[11px] font-bold text-red-500 px-2 py-1 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => receiptInputRef.current?.click()}
+                    className="min-h-[36px] px-3 rounded-xl rp-card border rp-border text-xs font-bold cursor-pointer"
+                  >
+                    {receiptPhoto ? 'Change' : 'Upload'}
+                  </button>
+                </div>
+              </div>
+
               {formError && (
                 <div className="rounded-xl bg-red-500/12 border border-red-500/30 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400">
                   {formError}
@@ -746,9 +878,26 @@ export const ExpensesScreen: React.FC = () => {
               type="submit"
               className="mt-4 shrink-0 min-h-[54px] w-full rounded-2xl bg-orange-500 hover:bg-orange-600 text-white text-[15px] font-extrabold shadow-lg shadow-orange-500/25 cursor-pointer active:scale-[0.98] transition"
             >
-              Save Expense {parsedAmount > 0 ? `• ${formatCurrency(parsedAmount)}` : ''}
+              {editingExpenseId ? 'Update Expense' : 'Save Expense'} {parsedAmount > 0 ? `• ${formatCurrency(parsedAmount)}` : ''}
             </button>
           </form>
+        </div>
+      )}
+
+      {previewReceipt && (
+        <div
+          className="fixed inset-0 z-[960] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewReceipt(null)}
+        >
+          <div className="max-w-[360px] w-full space-y-2 text-center">
+            <img src={previewReceipt} alt="Receipt preview" className="w-full rounded-2xl shadow-2xl border border-white/20" />
+            <button
+              onClick={() => setPreviewReceipt(null)}
+              className="min-h-[42px] px-5 rounded-full bg-white text-slate-900 text-xs font-bold cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
     </div>

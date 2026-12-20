@@ -18,7 +18,10 @@ import type {
   VehicleStatus,
   VehicleType,
 } from '../types';
-import { generateJoinCode, isSunsetHours } from '../utils/geo';
+import { generateJoinCode, haversineKm, isSunsetHours } from '../utils/geo';
+import { fetchRealRouteStops } from '../utils/routing';
+import { formatTelUri, getInviteUrl } from '../utils/safe';
+import { isCloudSyncConfigured, pullTripFromCloud, pushTripToCloud } from '../services/supabase';
 
 const STORAGE_KEY = 'ridepack_state_v2';
 const USER_KEY = 'ridepack_user_v2';
@@ -33,6 +36,7 @@ interface NewExpenseInput {
   splits: { memberId: string; amount: number }[];
   vehicleIds?: string[];
   note?: string;
+  receiptPhoto?: string;
 }
 
 interface NewTripInput {
@@ -69,16 +73,27 @@ interface TripContextValue {
   pendingSyncCount: number;
   isSimulating: boolean;
   setIsSimulating: (sim: boolean) => void;
+  useLiveGps: boolean;
+  setUseLiveGps: (live: boolean) => void;
+  cloudSyncEnabled: boolean;
   focusedVehicleId: string | null;
   focusVehicleOnMap: (vehicleId: string | null) => void;
   dismissedAlertIds: string[];
   dismissAlert: (vehicleId: string) => void;
   setGroupStop: (stopId: string | null) => void;
   addExpense: (input: NewExpenseInput) => void;
+  updateExpense: (expenseId: string, input: NewExpenseInput) => void;
   deleteExpense: (expenseId: string) => void;
   toggleSettlementPaid: (fromId: string, toId: string, amount: number) => void;
   sendMessage: (text: string, type?: ChatMessage['type'], pingIcon?: ChatMessage['pingIcon']) => void;
   toggleVehicleStatus: (vehicleId: string, status?: VehicleStatus, reason?: string) => void;
+  addMemberToVehicle: (name: string, phone: string, vehicleId: string, role?: Member['role']) => void;
+  updateMemberDetails: (memberId: string, updates: Partial<Pick<Member, 'name' | 'phone' | 'role' | 'batteryPct'>>) => void;
+  removeMember: (memberId: string) => void;
+  reassignMemberVehicle: (memberId: string, vehicleId: string) => void;
+  addVehicle: (name: string, plate: string, type: VehicleType) => void;
+  updateVehicleDetails: (vehicleId: string, updates: Partial<Pick<Vehicle, 'name' | 'shortLabel' | 'plate' | 'type' | 'fuelPct'>>) => void;
+  joinTripByCode: (code: string) => Promise<boolean>;
   createTrip: (input: NewTripInput) => { joinCode: string; inviteUrl: string };
   resetDemoTrip: () => void;
   toasts: ToastItem[];
@@ -134,29 +149,6 @@ function loadStoredTheme(): ThemeMode {
   return 'light';
 }
 
-const SAMPLE_NAMES = [
-  'Aarav',
-  'Priya',
-  'Rahul',
-  'Vikram',
-  'Neha',
-  'Kabir',
-  'Ananya',
-  'Rohan',
-  'Meera',
-  'Siddharth',
-  'Kavya',
-  'Arjun',
-  'Ishaan',
-  'Diya',
-  'Varun',
-  'Tanvi',
-  'Nikhil',
-  'Shruti',
-  'Karan',
-  'Pooja',
-];
-
 const AVATAR_COLORS = ['#2563eb', '#f97316', '#0d9488', '#8b5cf6', '#ec4899', '#ea580c', '#3b82f6', '#14b8a6'];
 
 const VEHICLE_PRESETS: Record<VehicleType, string[]> = {
@@ -175,18 +167,32 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadStoredTheme);
-  const [isOffline, setIsOfflineRaw] = useState(false);
+  const [sunsetTick, setSunsetTick] = useState(0);
+  const [isOffline, setIsOfflineRaw] = useState(() =>
+    typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? !navigator.onLine : false
+  );
   const [isSimulating, setIsSimulating] = useState(true);
+  const [useLiveGps, setUseLiveGps] = useState(false);
+  const stoppedSinceRef = useRef<number | null>(null);
+  const quotaWarnedRef = useRef(false);
+  const cloudSyncEnabled = isCloudSyncConfigured();
   const [focusedVehicleId, setFocusedVehicleId] = useState<string | null>(null);
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastTimerRefs = useRef<Record<string, number>>({});
 
+  // Periodically re-check sunset hours every 5 minutes for Auto Sunset mode
+  useEffect(() => {
+    const id = window.setInterval(() => setSunsetTick((t) => t + 1), 5 * 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const isDark = useMemo(() => {
     if (themeMode === 'dark') return true;
     if (themeMode === 'light') return false;
+    void sunsetTick;
     return isSunsetHours();
-  }, [themeMode]);
+  }, [themeMode, sunsetTick]);
 
   // Apply dark class to <html>
   useEffect(() => {
@@ -216,14 +222,34 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [userProfile]);
 
-  // Persist trip locally for offline-first resilience
+  // Persist trip locally for offline-first resilience with quota warning
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(trip));
+      quotaWarnedRef.current = false;
     } catch {
-      // ignore quota errors
+      if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        setToasts((prev) => [
+          ...prev.slice(-2),
+          {
+            id: `quota-${Date.now()}`,
+            message: 'Device storage is nearly full — remove large photos or receipts to keep saving offline.',
+            tone: 'warning',
+          },
+        ]);
+      }
     }
   }, [trip]);
+
+  // Optional Supabase cloud sync push (debounced 2s, zero-op when .env keys are blank)
+  useEffect(() => {
+    if (!cloudSyncEnabled || !trip.hasActiveTrip || isOffline || !trip.joinCode) return;
+    const t = window.setTimeout(() => {
+      pushTripToCloud(trip).catch(() => {});
+    }, 2000);
+    return () => window.clearTimeout(t);
+  }, [trip, cloudSyncEnabled, isOffline]);
 
   const route = useMemo<RouteTemplate>(() => {
     if (trip.customRoute && trip.customRoute.coordinates?.length >= 2) {
@@ -262,6 +288,31 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [dismissToast]
   );
 
+  // Automatic real device online/offline detection
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOfflineRaw(true);
+      pushToast('Signal lost — switched to offline vault mode', 'warning');
+    };
+    const onOnline = () => {
+      setIsOfflineRaw(false);
+      setTrip((prev) => ({
+        ...prev,
+        lastSyncedAt: new Date().toISOString(),
+        expenses: prev.expenses.map((e) => (e.pendingSync ? { ...e, pendingSync: false } : e)),
+        messages: prev.messages.map((m) => (m.pendingSync ? { ...m, pendingSync: false } : m)),
+        settledPayments: prev.settledPayments.map((p) => (p.pendingSync ? { ...p, pendingSync: false } : p)),
+      }));
+      pushToast('Signal restored — offline items auto-synced', 'success');
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [pushToast]);
+
   // Offline/online toggle with auto-sync
   const setIsOffline = useCallback(
     (offline: boolean) => {
@@ -294,9 +345,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [pushToast, trip.expenses, trip.messages, trip.settledPayments]
   );
 
-  // Live telemetry movement simulation
+  // Live telemetry movement simulation (disabled when real GPS mode is on)
   useEffect(() => {
-    if (!isSimulating || isOffline) return;
+    if (!isSimulating || isOffline || useLiveGps) return;
     const interval = window.setInterval(() => {
       setTrip((prev) => {
         const totalKm =
@@ -329,7 +380,77 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }, 2800);
     return () => window.clearInterval(interval);
-  }, [isSimulating, isOffline]);
+  }, [isSimulating, isOffline, useLiveGps]);
+
+  // Real phone GPS tracking via Geolocation API + auto stop detection (< 3 km/h for > 2 min)
+  useEffect(() => {
+    if (!useLiveGps) {
+      stoppedSinceRef.current = null;
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      pushToast('GPS is not available on this device/browser', 'warning');
+      setUseLiveGps(false);
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude, speed, heading } = pos.coords;
+        const speedKmh = speed !== null && speed >= 0 ? Math.round(speed * 3.6) : 0;
+
+        if (speedKmh < 3) {
+          if (stoppedSinceRef.current === null) stoppedSinceRef.current = Date.now();
+        } else {
+          stoppedSinceRef.current = null;
+        }
+        const stoppedMins =
+          stoppedSinceRef.current !== null ? Math.floor((Date.now() - stoppedSinceRef.current) / 60_000) : 0;
+        const autoStopped = stoppedMins >= 2;
+
+        setTrip((prev) => {
+          const coords = prev.customRoute?.coordinates ?? [];
+          let closestIdx = 0;
+          let bestDist = Infinity;
+          for (let i = 0; i < coords.length; i++) {
+            const d = haversineKm({ lat: latitude, lng: longitude }, coords[i]);
+            if (d < bestDist) {
+              bestDist = d;
+              closestIdx = i;
+            }
+          }
+          const progress = coords.length > 1 ? closestIdx / (coords.length - 1) : 0;
+
+          return {
+            ...prev,
+            lastSyncedAt: new Date().toISOString(),
+            vehicles: prev.vehicles.map((v) =>
+              v.isCurrentUserVehicle
+                ? {
+                    ...v,
+                    liveLat: latitude,
+                    liveLng: longitude,
+                    progress: bestDist < 120 ? progress : v.progress,
+                    speedKmh,
+                    headingDeg: heading ?? v.headingDeg,
+                    status: autoStopped ? 'stopped' : 'moving',
+                    stopReason: autoStopped ? `Auto-detected stop (${stoppedMins}m stationary)` : undefined,
+                    stoppedSinceMinutes: autoStopped ? stoppedMins : undefined,
+                  }
+                : v
+            ),
+          };
+        });
+      },
+      (err) => {
+        pushToast(`GPS error: ${err.message}. Using demo mode instead.`, 'warning');
+        setUseLiveGps(false);
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [useLiveGps, pushToast]);
 
   const toggleDarkMode = useCallback(() => {
     const next: ThemeMode = isDark ? 'light' : 'dark';
@@ -415,6 +536,19 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : `Added ${input.title} (₹${Math.round(input.amount).toLocaleString('en-IN')})`,
         'success'
       );
+    },
+    [isOffline, pushToast]
+  );
+
+  const updateExpense = useCallback(
+    (expenseId: string, input: NewExpenseInput) => {
+      setTrip((prev) => ({
+        ...prev,
+        expenses: prev.expenses.map((e) =>
+          e.id === expenseId ? { ...e, ...input, pendingSync: isOffline } : e
+        ),
+      }));
+      pushToast(`Updated "${input.title}"`, 'success');
     },
     [isOffline, pushToast]
   );
@@ -589,7 +723,223 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ? prev.activeGroupStopId
           : nextRoute.stops[0]?.id ?? null,
     }));
+
+    // Opportunistically fetch REAL petrol bunks/cafes/hotels via Overpass API
+    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+      fetchRealRouteStops(nextRoute)
+        .then((realStops) => {
+          if (!realStops || realStops.length === 0) return;
+          setTrip((prev) => {
+            if (prev.routeId !== nextRoute.id) return prev;
+            const enriched: RouteTemplate = {
+              ...(prev.customRoute ?? nextRoute),
+              stops: realStops,
+            };
+            return {
+              ...prev,
+              customRoute: enriched,
+              activeGroupStopId: realStops[0]?.id ?? prev.activeGroupStopId,
+            };
+          });
+        })
+        .catch(() => {});
+    }
   }, []);
+
+  const addMemberToVehicle = useCallback(
+    (name: string, phone: string, vehicleId: string, role: Member['role'] = 'passenger') => {
+      const cleanName = name.trim();
+      if (!cleanName) return;
+      const initials = cleanName
+        .split(/\s+/)
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase();
+      const newMember: Member = {
+        id: `m-${Date.now()}`,
+        name: cleanName,
+        phone: phone.trim(),
+        avatarInitials: initials || 'RP',
+        avatarColor: AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
+        role,
+        vehicleId,
+        batteryPct: 85,
+        lastSyncSecondsAgo: 4,
+        signalStrength: 'strong',
+      };
+      setTrip((prev) => ({
+        ...prev,
+        members: [...prev.members, newMember],
+        totalTravelers: prev.members.length + 1,
+      }));
+      pushToast(`Added ${cleanName} to the pack`, 'success');
+    },
+    [pushToast]
+  );
+
+  const updateMemberDetails = useCallback(
+    (memberId: string, updates: Partial<Pick<Member, 'name' | 'phone' | 'role' | 'batteryPct'>>) => {
+      setTrip((prev) => ({
+        ...prev,
+        members: prev.members.map((m) => {
+          if (m.id !== memberId) return m;
+          const nextName = updates.name?.trim() || m.name;
+          const initials = nextName
+            .split(/\s+/)
+            .map((p) => p[0])
+            .join('')
+            .slice(0, 2)
+            .toUpperCase();
+          return { ...m, ...updates, name: nextName, avatarInitials: initials || m.avatarInitials };
+        }),
+      }));
+      pushToast('Traveler details updated', 'success');
+    },
+    [pushToast]
+  );
+
+  const removeMember = useCallback(
+    (memberId: string) => {
+      setTrip((prev) => {
+        const target = prev.members.find((m) => m.id === memberId);
+        if (!target || target.isCurrentUser) return prev;
+        const nextMembers = prev.members.filter((m) => m.id !== memberId);
+        return {
+          ...prev,
+          members: nextMembers,
+          totalTravelers: nextMembers.length,
+        };
+      });
+      pushToast('Removed traveler from pack', 'info');
+    },
+    [pushToast]
+  );
+
+  const reassignMemberVehicle = useCallback(
+    (memberId: string, vehicleId: string) => {
+      setTrip((prev) => ({
+        ...prev,
+        members: prev.members.map((m) => (m.id === memberId ? { ...m, vehicleId } : m)),
+      }));
+      pushToast('Moved traveler to new vehicle', 'info');
+    },
+    [pushToast]
+  );
+
+  const addVehicle = useCallback(
+    (name: string, plate: string, type: VehicleType) => {
+      const cleanName = name.trim() || `${type.toUpperCase()} ${trip.vehicles.length + 1}`;
+      const newV: Vehicle = {
+        id: `v-${Date.now()}`,
+        name: cleanName,
+        shortLabel: cleanName.split('–').pop()?.trim() || cleanName,
+        plate: plate.trim().toUpperCase() || 'NOT SET',
+        type,
+        driverId: currentUser.id,
+        progress: Math.max(0.06, (trip.vehicles[0]?.progress ?? 0.2) - 0.02),
+        speedKmh: 0,
+        cruiseSpeedKmh: type === 'bike' ? 72 : 66,
+        status: 'moving',
+        fuelRangeKm: type === 'bike' ? 220 : 340,
+        fuelPct: 90,
+        headingDeg: 240,
+      };
+      setTrip((prev) => ({
+        ...prev,
+        vehicles: [...prev.vehicles, newV],
+        totalVehicles: prev.vehicles.length + 1,
+      }));
+      pushToast(`Added vehicle "${cleanName}"`, 'success');
+    },
+    [currentUser.id, pushToast, trip.vehicles]
+  );
+
+  const updateVehicleDetails = useCallback(
+    (
+      vehicleId: string,
+      updates: Partial<Pick<Vehicle, 'name' | 'shortLabel' | 'plate' | 'type' | 'fuelPct'>>
+    ) => {
+      setTrip((prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) =>
+          v.id === vehicleId ? { ...v, ...updates } : v
+        ),
+      }));
+      pushToast('Vehicle updated', 'success');
+    },
+    [pushToast]
+  );
+
+  const joinTripByCode = useCallback(
+    async (rawCode: string): Promise<boolean> => {
+      const code = rawCode.trim().toUpperCase();
+      if (code.length < 4) {
+        pushToast('Enter a valid 6-character join code', 'warning');
+        return false;
+      }
+      if (trip.joinCode && trip.joinCode.toUpperCase() === code) {
+        setActiveScreen('map');
+        pushToast(`Already on trip ${code}!`, 'info');
+        return true;
+      }
+      if (cloudSyncEnabled) {
+        const remote = await pullTripFromCloud(code);
+        if (remote) {
+          // Ensure current logged-in user appears in the joined pack
+          const alreadyIn = remote.members.some(
+            (m) => userProfile?.phone && m.phone === userProfile.phone
+          );
+          const nextMembers = alreadyIn
+            ? remote.members
+            : [
+                ...remote.members,
+                {
+                  id: `m-join-${Date.now()}`,
+                  name: userProfile?.name || 'Rider',
+                  phone: userProfile?.phone || '',
+                  avatarInitials: (userProfile?.name || 'RP').slice(0, 2).toUpperCase(),
+                  avatarColor: '#f97316',
+                  avatarPhoto: userProfile?.avatarPhoto,
+                  avatarEmoji: userProfile?.avatarEmoji,
+                  role: 'passenger' as const,
+                  vehicleId: remote.vehicles[0]?.id ?? 'v-self',
+                  batteryPct: 90,
+                  lastSyncSecondsAgo: 1,
+                  signalStrength: 'strong' as const,
+                  isCurrentUser: true,
+                },
+              ];
+          setTrip({ ...remote, hasActiveTrip: true, members: nextMembers, totalTravelers: nextMembers.length });
+          setActiveScreen('map');
+          pushToast(`Joined trip ${code}!`, 'success');
+          return true;
+        }
+        pushToast(`No trip found for code ${code}. Check the code and try again.`, 'danger');
+        return false;
+      }
+      // Clear, honest offline/local message when cloud backend isn't configured yet
+      pushToast(
+        `Join code ${code} saved. Connect Supabase keys in .env for cross-phone live joining.`,
+        'warning'
+      );
+      return false;
+    },
+    [cloudSyncEnabled, pushToast, trip.joinCode, userProfile]
+  );
+
+  // Handle ?join=CODE links automatically on app open
+  useEffect(() => {
+    if (!userProfile || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const joinCode = params.get('join');
+    if (joinCode) {
+      joinTripByCode(joinCode).catch(() => {});
+      params.delete('join');
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  }, [userProfile?.signedInAt]);
 
   const updateMemberAvatar = useCallback(
     (memberId: string, update: { avatarPhoto?: string; avatarEmoji?: string }) => {
@@ -668,7 +1018,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           id: `v-${vType}-${typeCounters[vType]}`,
           name: `${prefix} ${typeCounters[vType]} – ${shortLabel}`,
           shortLabel,
-          plate: `KA 0${(i % 9) + 1} RP ${1040 + i * 73}`,
+          plate: i === 0 ? 'HOST' : `VEH-${i + 1}`,
           type: vType,
           driverId: `m-new-${i}`,
           progress: Math.max(0.08, 0.24 - i * 0.015),
@@ -686,11 +1036,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const members: Member[] = Array.from({ length: countTravelers }, (_, i) => {
         const v = vehicles[i % vehicles.length];
         const isDriver = i < vehicles.length;
-        const name = i === 0 && userProfile?.name ? userProfile.name : SAMPLE_NAMES[(i + 1) % SAMPLE_NAMES.length];
-        const phone =
-          i === 0 && userProfile?.phone
-            ? userProfile.phone
-            : `+91 98450 ${String(10000 + i * 1317).slice(0, 5)}`;
+        const name = i === 0 && userProfile?.name ? userProfile.name : `Traveler ${i + 1}`;
+        const phone = i === 0 && userProfile?.phone ? userProfile.phone : '';
         const initials = name
           .trim()
           .split(/\s+/)
@@ -763,7 +1110,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       pushToast(`Trip ready! Share code ${joinCode} with your pack`, 'success');
       return {
         joinCode,
-        inviteUrl: `https://ridepack.app/join/${joinCode}`,
+        inviteUrl: getInviteUrl(joinCode),
       };
     },
     [pushToast, userProfile]
@@ -780,14 +1127,21 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const triggerCall = useCallback(
     (member: Member) => {
-      pushToast(`Calling ${member.name} (${member.phone})...`, 'info');
+      const tel = formatTelUri(member.phone);
+      if (tel) {
+        pushToast(`Opening dialer for ${member.name} (${member.phone})...`, 'info');
+        window.location.href = tel;
+      } else {
+        pushToast(`No phone number saved for ${member.name} yet — add it in Crew`, 'warning');
+      }
     },
     [pushToast]
   );
 
   const shareLocation = useCallback(
     (member: Member) => {
-      const text = `Live location of ${member.name} on RidePack (${trip.joinCode}): https://ridepack.app/live/${trip.joinCode}/${member.id}`;
+      const url = getInviteUrl(trip.joinCode || 'LIVE');
+      const text = `Live location of ${member.name} on RidePack (${trip.joinCode || 'Trip'}): ${url}`;
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(text).catch(() => {});
       }
@@ -819,16 +1173,27 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     pendingSyncCount,
     isSimulating,
     setIsSimulating,
+    useLiveGps,
+    setUseLiveGps,
+    cloudSyncEnabled,
     focusedVehicleId,
     focusVehicleOnMap,
     dismissedAlertIds,
     dismissAlert,
     setGroupStop,
     addExpense,
+    updateExpense,
     deleteExpense,
     toggleSettlementPaid,
     sendMessage,
     toggleVehicleStatus,
+    addMemberToVehicle,
+    updateMemberDetails,
+    removeMember,
+    reassignMemberVehicle,
+    addVehicle,
+    updateVehicleDetails,
+    joinTripByCode,
     createTrip,
     resetDemoTrip,
     toasts,

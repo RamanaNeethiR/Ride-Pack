@@ -30,6 +30,7 @@ import {
   searchOfflineCities,
   searchPlacesLive,
 } from '../utils/routing';
+import { getInviteUrl } from '../utils/safe';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 interface InviteModalProps {
@@ -89,6 +90,7 @@ const InviteModal: React.FC<InviteModalProps> = ({
     if (navigator.share) {
       navigator.share({ title: `RidePack: ${tripName}`, text: shareText, url: inviteUrl }).catch(() => {});
     } else {
+      window.location.href = `sms:?body=${encodeURIComponent(shareText)}`;
       copyText(shareText, 'Invite message');
     }
   };
@@ -178,12 +180,17 @@ export const TripSetupScreen: React.FC = () => {
     createTrip,
     updateLiveRoute,
     startFreshTrip,
+    joinTripByCode,
+    cloudSyncEnabled,
     setActiveScreen,
     resetDemoTrip,
     pushToast,
   } = useTrip();
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [joining, setJoining] = useState(false);
   const [startPoint, setStartPoint] = useState(trip.startPoint);
   const [endPoint, setEndPoint] = useState(trip.endPoint);
   const [startPlaceHint, setStartPlaceHint] = useState<GeoPlace | null>(null);
@@ -222,7 +229,7 @@ export const TripSetupScreen: React.FC = () => {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [invitePayload, setInvitePayload] = useState<{ joinCode: string; inviteUrl: string }>({
     joinCode: trip.joinCode,
-    inviteUrl: `https://ridepack.app/join/${trip.joinCode}`,
+    inviteUrl: getInviteUrl(trip.joinCode || 'LIVE'),
   });
 
   // Live geocoding suggestions for Start Point
@@ -255,18 +262,25 @@ export const TripSetupScreen: React.FC = () => {
   useEffect(() => {
     const s = startPoint.trim();
     const e = endPoint.trim();
-    if (s.length < 2 || e.length < 2 || s.toLowerCase() === e.toLowerCase()) {
+    if (s.length < 2 || e.length < 2) {
+      return;
+    }
+    if (s.toLowerCase() === e.toLowerCase()) {
+      setSetupError('Start and End points cannot be the same city.');
       return;
     }
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setIsRouting(true);
+      setSetupError('');
       const resolved = await resolveDynamicRoute(s, e, startPlaceHint, endPlaceHint);
       if (cancelled) return;
       setIsRouting(false);
       if (resolved) {
         setLiveRoute(resolved);
         updateLiveRoute(resolved);
+      } else {
+        setSetupError('Could not locate one of those places. Try picking from the dropdown suggestions.');
       }
     }, 420);
     return () => {
@@ -362,13 +376,16 @@ export const TripSetupScreen: React.FC = () => {
               <span className="font-mono-num">{trip.joinCode}</span>
             </button>
           ) : (
-            <span className="min-h-[36px] px-2.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[11px] font-bold inline-flex items-center">
-              Fresh Trip
-            </span>
+            <button
+              onClick={() => setJoinOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25 text-xs font-bold cursor-pointer hover:bg-blue-500/20 transition"
+            >
+              Join Code
+            </button>
           )}
         </div>
 
-        {/* Clean Progress Bar */}
+        {/* Clean Progress Bar + Join Trip shortcut */}
         <div className="grid grid-cols-2 gap-2">
           <div className="h-2 rounded-full bg-orange-500 transition-all" />
           <div
@@ -377,6 +394,16 @@ export const TripSetupScreen: React.FC = () => {
             }`}
           />
         </div>
+        {trip.hasActiveTrip && (
+          <div className="mt-2.5 flex items-center justify-end">
+            <button
+              onClick={() => setJoinOpen(true)}
+              className="text-[11px] font-bold text-blue-600 dark:text-blue-400 underline cursor-pointer"
+            >
+              Have a friend&apos;s join code? Join their trip
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Scrollable Body */}
@@ -780,6 +807,61 @@ export const TripSetupScreen: React.FC = () => {
           setActiveScreen('map');
         }}
       />
+
+      {/* Join Existing Trip with 6-Character Code Modal */}
+      {joinOpen && (
+        <div className="fixed inset-0 z-[920] bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="animate-fade-up rp-card w-full max-w-[400px] rounded-t-[28px] sm:rounded-[28px] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                  Join a Pack
+                </div>
+                <h2 className="text-lg font-extrabold leading-tight">Enter 6-Character Code</h2>
+              </div>
+              <button
+                onClick={() => setJoinOpen(false)}
+                className="w-10 h-10 rounded-full rp-subtle flex items-center justify-center cursor-pointer"
+                aria-label="Close join modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              maxLength={8}
+              value={joinCodeInput}
+              onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+              placeholder="e.g., RP7K4M"
+              className="w-full min-h-[56px] px-4 rounded-2xl rp-subtle border rp-border font-mono-num text-2xl font-extrabold text-center tracking-[0.22em] focus:outline-none focus:ring-2 focus:ring-blue-500"
+              autoFocus
+            />
+
+            <p className="text-[11px] rp-muted text-center leading-relaxed">
+              {cloudSyncEnabled
+                ? 'Cloud sync active — pulls your friend’s live route, crew & expenses.'
+                : 'Tip: To join live trips across different phones, add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY in .env.'}
+            </p>
+
+            <button
+              disabled={joining}
+              onClick={async () => {
+                setJoining(true);
+                const ok = await joinTripByCode(joinCodeInput);
+                setJoining(false);
+                if (ok) {
+                  setJoinOpen(false);
+                  setJoinCodeInput('');
+                }
+              }}
+              className="min-h-[52px] w-full rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-extrabold cursor-pointer transition"
+            >
+              {joining ? 'Joining...' : 'Join Trip'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

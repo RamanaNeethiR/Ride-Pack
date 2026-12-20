@@ -1,14 +1,35 @@
-import React, { useState } from 'react';
-import { Maximize2, Minimize2, Navigation } from 'lucide-react';
+import React, { Suspense, lazy, useState } from 'react';
+import { Loader2, Maximize2, Minimize2, Navigation } from 'lucide-react';
 import { BottomNav } from './components/BottomNav';
-import { ConvoyMapScreen } from './components/ConvoyMapScreen';
-import { CrewScreen } from './components/CrewScreen';
-import { ExpensesScreen } from './components/ExpensesScreen';
 import { LoginScreen } from './components/LoginScreen';
-import { PitStopsScreen } from './components/PitStopsScreen';
 import { ToastStack } from './components/Toast';
-import { TripSetupScreen } from './components/TripSetupScreen';
 import { TripProvider, useTrip } from './store/TripContext';
+
+// Lazy-load screens so initial mobile bundle stays lean & fast on weak highway networks
+const ConvoyMapScreen = lazy(() =>
+  import('./components/ConvoyMapScreen').then((m) => ({ default: m.ConvoyMapScreen }))
+);
+const PitStopsScreen = lazy(() =>
+  import('./components/PitStopsScreen').then((m) => ({ default: m.PitStopsScreen }))
+);
+const ExpensesScreen = lazy(() =>
+  import('./components/ExpensesScreen').then((m) => ({ default: m.ExpensesScreen }))
+);
+const CrewScreen = lazy(() =>
+  import('./components/CrewScreen').then((m) => ({ default: m.CrewScreen }))
+);
+const TripSetupScreen = lazy(() =>
+  import('./components/TripSetupScreen').then((m) => ({ default: m.TripSetupScreen }))
+);
+
+const ScreenLoader: React.FC = () => (
+  <div className="w-full h-full flex items-center justify-center rp-surface">
+    <div className="flex flex-col items-center gap-2 rp-muted">
+      <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+      <span className="text-xs font-semibold">Loading screen...</span>
+    </div>
+  </div>
+);
 
 const AppShell: React.FC = () => {
   const { userProfile, activeScreen, trip, route } = useTrip();
@@ -64,11 +85,13 @@ const AppShell: React.FC = () => {
         ) : (
           <>
             <div className="flex-1 min-h-0 overflow-hidden relative">
-              {activeScreen === 'map' && <ConvoyMapScreen />}
-              {activeScreen === 'stops' && <PitStopsScreen />}
-              {activeScreen === 'expenses' && <ExpensesScreen />}
-              {activeScreen === 'crew' && <CrewScreen />}
-              {activeScreen === 'setup' && <TripSetupScreen />}
+              <Suspense fallback={<ScreenLoader />}>
+                {activeScreen === 'map' && <ConvoyMapScreen />}
+                {activeScreen === 'stops' && <PitStopsScreen />}
+                {activeScreen === 'expenses' && <ExpensesScreen />}
+                {activeScreen === 'crew' && <CrewScreen />}
+                {activeScreen === 'setup' && <TripSetupScreen />}
+              </Suspense>
             </div>
 
             <BottomNav />
