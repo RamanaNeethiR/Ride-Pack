@@ -15,10 +15,12 @@ import {
   User,
 } from 'lucide-react';
 import {
+  fetchAuthProviderStatus,
   isCloudSyncConfigured,
   normalizePhoneE164,
   resolveMagicLinkSession,
   sendAuthOtp,
+  startGoogleOAuth,
   verifyAuthOtp,
 } from '../services/supabase';
 import { useTrip } from '../store/TripContext';
@@ -45,6 +47,17 @@ export const LoginScreen: React.FC = () => {
   const [isVerified, setIsVerified] = useState(false);
   const [busy, setBusy] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [providers, setProviders] = useState<{ email: boolean; phone: boolean; google: boolean } | null>(null);
+  const [linkEmailForPhone, setLinkEmailForPhone] = useState('');
+
+  useEffect(() => {
+    if (!isLiveAuth) return;
+    fetchAuthProviderStatus()
+      .then((status) => {
+        if (status) setProviders(status);
+      })
+      .catch(() => {});
+  }, [isLiveAuth]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -54,7 +67,7 @@ export const LoginScreen: React.FC = () => {
     return () => window.clearInterval(id);
   }, [resendCooldown]);
 
-  // Handle free Supabase Magic Link return (user tapped "Your sign-in link" in Gmail)
+  // Handle free Supabase Magic Link & Google OAuth redirects
   useEffect(() => {
     if (!isLiveAuth) return;
     let cancelled = false;
@@ -68,9 +81,19 @@ export const LoginScreen: React.FC = () => {
           setMethod('phone');
           setPhone(verified.phone);
         }
+        if (verified.fullName) setName(verified.fullName);
+        if (verified.avatarUrl) {
+          setAvatarPhoto(verified.avatarUrl);
+          setAvatarEmoji(undefined);
+        }
         setIsVerified(true);
         setStep(2);
-        pushToast('Account verified via sign-in link!', 'success');
+        pushToast(
+          verified.fullName
+            ? `Signed in with Google as ${verified.fullName}!`
+            : 'Account verified via sign-in link!',
+          'success'
+        );
       })
       .catch(() => {});
     return () => {
@@ -115,25 +138,42 @@ export const LoginScreen: React.FC = () => {
     }
 
     if (isLiveAuth) {
+      // Free mode fallback: when cellular SMS gateway isn't enabled in Supabase,
+      // send the real verification email to the rider's linked Gmail while keeping their phone number!
+      const useFreeEmailForPhone = method === 'phone' && providers && !providers.phone;
+      if (useFreeEmailForPhone) {
+        const cleanLinkEmail = linkEmailForPhone.trim().toLowerCase();
+        if (!/^[a-z0-9._%+-]+@(gmail|googlemail)\.com$/i.test(cleanLinkEmail)) {
+          setError('Cellular SMS OTP requires a paid carrier. Enter your Gmail below for free verification (your mobile number stays saved on your profile).');
+          return;
+        }
+      }
+      const targetEmail = useFreeEmailForPhone
+        ? linkEmailForPhone.trim().toLowerCase()
+        : email.trim().toLowerCase();
+
       setBusy(true);
       const res = await sendAuthOtp(
-        method === 'phone'
+        method === 'phone' && !useFreeEmailForPhone
           ? { phone: normalizePhoneE164(phone) }
-          : { email: email.trim().toLowerCase() }
+          : { email: targetEmail }
       );
       setBusy(false);
       if (!res.ok) {
         setError(res.error || 'Could not send verification code. Check your Supabase Auth provider setup.');
         return;
       }
+      if (useFreeEmailForPhone) {
+        setEmail(targetEmail);
+      }
       setGeneratedOtp('');
       setOtpSent(true);
       setOtpInput('');
       setResendCooldown(30);
       pushToast(
-        method === 'phone'
+        method === 'phone' && !useFreeEmailForPhone
           ? `OTP sent via SMS to ${normalizePhoneE164(phone)}`
-          : `Sign-in email sent to ${email.trim().toLowerCase()}`,
+          : `Free sign-in link sent to ${targetEmail}`,
         'success'
       );
       return;
@@ -163,11 +203,12 @@ export const LoginScreen: React.FC = () => {
     }
 
     if (isLiveAuth) {
+      const verifyViaEmail = method === 'gmail' || (providers && !providers.phone);
       setBusy(true);
       const res = await verifyAuthOtp({
-        ...(method === 'phone'
-          ? { phone: normalizePhoneE164(phone) }
-          : { email: email.trim().toLowerCase() }),
+        ...(verifyViaEmail
+          ? { email: (linkEmailForPhone || email).trim().toLowerCase() }
+          : { phone: normalizePhoneE164(phone) }),
         token: cleanToken,
       });
       setBusy(false);
@@ -314,29 +355,91 @@ export const LoginScreen: React.FC = () => {
               </div>
 
               <p className="text-xs rp-muted leading-relaxed">
-                First verify your {method === 'phone' ? 'phone number' : 'Gmail address'}. After verification, you&apos;ll set up your name, optional photo or emoji, and vehicle details.
+                {method === 'phone' && isLiveAuth && providers && !providers.phone
+                  ? 'Enter your mobile number (saved for Call & SOS) and verify free via your Gmail account or Google Sign-In.'
+                  : `First verify your ${method === 'phone' ? 'phone number' : 'Gmail address'}. After verification, you'll set up your name, optional photo or emoji, and vehicle details.`}
               </p>
 
-              {method === 'phone' ? (
-                <div>
-                  <label htmlFor="rp-verify-phone" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
-                    Mobile Number *
-                  </label>
-                  <div className="relative">
-                    <Phone className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="rp-verify-phone"
-                      type="tel"
-                      value={phone}
-                      onChange={(e) => {
-                        setPhone(e.target.value);
-                        if (otpSent) setOtpSent(false);
-                      }}
-                      placeholder="+91 98450 00000"
-                      autoComplete="tel"
-                      className="w-full min-h-[52px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold font-mono-num focus:outline-none focus:ring-2 focus:ring-orange-500"
-                    />
+              {/* One-tap Free Google Account Sign-In */}
+              {isLiveAuth && (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setError('');
+                      if (providers && !providers.google) {
+                        setError('To enable one-tap Google login: open Supabase → Authentication → Sign In / Providers → Google and paste your free Google Cloud OAuth Client ID & Secret.');
+                        return;
+                      }
+                      const res = startGoogleOAuth();
+                      if (!res.ok && res.error) setError(res.error);
+                    }}
+                    className="w-full min-h-[48px] px-4 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-200 text-sm font-extrabold flex items-center justify-center gap-2.5 shadow-sm cursor-pointer active:scale-[0.98] transition"
+                  >
+                    <svg className="w-4.5 h-4.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                    </svg>
+                    Continue with Google (Free)
+                  </button>
+                  <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider rp-muted">
+                    <span className="h-px flex-1 rp-border border-t" />
+                    <span>or verify with {method === 'phone' ? 'phone' : 'email'}</span>
+                    <span className="h-px flex-1 rp-border border-t" />
                   </div>
+                </div>
+              )}
+
+              {method === 'phone' ? (
+                <div className="space-y-3">
+                  <div>
+                    <label htmlFor="rp-verify-phone" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
+                      Mobile Number *
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="rp-verify-phone"
+                        type="tel"
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(e.target.value);
+                          if (otpSent) setOtpSent(false);
+                        }}
+                        placeholder="+91 98450 00000"
+                        autoComplete="tel"
+                        className="w-full min-h-[52px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold font-mono-num focus:outline-none focus:ring-2 focus:ring-orange-500"
+                      />
+                    </div>
+                  </div>
+                  {isLiveAuth && providers && !providers.phone && (
+                    <div>
+                      <label htmlFor="rp-link-gmail" className="text-[11px] font-bold uppercase tracking-wider rp-muted mb-1 block">
+                        Gmail for Free Verification *
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4.5 h-4.5 rp-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="rp-link-gmail"
+                          type="email"
+                          value={linkEmailForPhone}
+                          onChange={(e) => {
+                            setLinkEmailForPhone(e.target.value);
+                            if (otpSent) setOtpSent(false);
+                          }}
+                          placeholder="yourname@gmail.com"
+                          autoComplete="email"
+                          className="w-full min-h-[52px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
+                        />
+                      </div>
+                      <p className="text-[10px] rp-muted mt-1 leading-snug">
+                        Cellular SMS costs per text. Verify free via Gmail while keeping your mobile number for Call &amp; SOS.
+                      </p>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div>
@@ -368,12 +471,12 @@ export const LoginScreen: React.FC = () => {
                       <div className="min-w-0">
                         <div className="font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          {method === 'phone' ? 'SMS OTP Sent' : 'Check Your Gmail'}
+                          {method === 'phone' && (!providers || providers.phone) ? 'SMS OTP Sent' : 'Check Your Gmail'}
                         </div>
                         <div className="text-[11px] rp-muted mt-0.5 leading-snug">
-                          {method === 'phone'
+                          {method === 'phone' && (!providers || providers.phone)
                             ? `Check messages on ${normalizePhoneE164(phone)}`
-                            : `Tap the sign-in link sent to ${email.trim().toLowerCase()} (or enter the 6-digit code below if SMTP OTP is enabled).`}
+                            : `Tap the free sign-in link sent to ${(method === 'phone' ? linkEmailForPhone : email).trim().toLowerCase()} (or enter the 6-digit code below if SMTP OTP is enabled).`}
                         </div>
                       </div>
                       <button

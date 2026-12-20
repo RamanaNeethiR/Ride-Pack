@@ -177,11 +177,59 @@ export async function verifyAuthOtp(params: {
   }
 }
 
+export interface VerifiedAuthUser {
+  email?: string;
+  phone?: string;
+  fullName?: string;
+  avatarUrl?: string;
+}
+
 /**
- * Resolves a Supabase Magic Link redirect (`#access_token=...`) by verifying
- * the session directly against `/auth/v1/user` and scrubbing tokens from the URL.
+ * Starts real free Google OAuth sign-in via Supabase Auth.
+ * Enable Google under Supabase -> Authentication -> Sign In / Providers -> Google.
  */
-export async function resolveMagicLinkSession(): Promise<{ email?: string; phone?: string } | null> {
+export function startGoogleOAuth(): { ok: boolean; error?: string } {
+  if (!isCloudSyncConfigured() || typeof window === 'undefined') {
+    return { ok: false, error: 'Supabase Auth is not configured.' };
+  }
+  const redirectTo = window.location.origin;
+  const authUrl = `${getBaseUrl()}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(redirectTo)}`;
+  window.location.assign(authUrl);
+  return { ok: true };
+}
+
+/**
+ * Checks whether Phone/Email/Google providers are currently enabled in Supabase.
+ */
+export async function fetchAuthProviderStatus(): Promise<{
+  email: boolean;
+  phone: boolean;
+  google: boolean;
+} | null> {
+  if (!isCloudSyncConfigured()) return null;
+  try {
+    const res = await fetch(`${getBaseUrl()}/auth/v1/settings`, {
+      headers: getReadHeaders(),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      external?: { email?: boolean; phone?: boolean; google?: boolean };
+    };
+    return {
+      email: Boolean(data.external?.email),
+      phone: Boolean(data.external?.phone),
+      google: Boolean(data.external?.google),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a Supabase Magic Link or Google OAuth redirect (`#access_token=...`)
+ * by verifying directly against `/auth/v1/user` and scrubbing tokens from the URL.
+ */
+export async function resolveMagicLinkSession(): Promise<VerifiedAuthUser | null> {
   if (!isCloudSyncConfigured() || typeof window === 'undefined') return null;
   const hash = window.location.hash;
   if (!hash || !hash.includes('access_token=')) return null;
@@ -201,9 +249,18 @@ export async function resolveMagicLinkSession(): Promise<{ email?: string; phone
       },
     });
     if (!res.ok) return null;
-    const user = (await res.json()) as { email?: string; phone?: string };
+    const user = (await res.json()) as {
+      email?: string;
+      phone?: string;
+      user_metadata?: { full_name?: string; name?: string; avatar_url?: string; picture?: string };
+    };
     if (!user.email && !user.phone) return null;
-    return { email: user.email, phone: user.phone };
+    return {
+      email: user.email,
+      phone: user.phone,
+      fullName: user.user_metadata?.full_name || user.user_metadata?.name,
+      avatarUrl: user.user_metadata?.avatar_url || user.user_metadata?.picture,
+    };
   } catch {
     return null;
   }
