@@ -24,6 +24,7 @@ import { ROUTE_TEMPLATES } from '../data/routes';
 import { useTrip } from '../store/TripContext';
 import type { RouteTemplate, VehicleType } from '../types';
 import { formatDuration } from '../utils/geo';
+import { getCurrentTimeHHMM } from '../utils/clockAndSpeed';
 import {
   type GeoPlace,
   resolveDynamicRoute,
@@ -199,7 +200,7 @@ export const TripSetupScreen: React.FC = () => {
   const [totalTravelers, setTotalTravelers] = useState(trip.totalTravelers);
   const [totalVehicles, setTotalVehicles] = useState(trip.totalVehicles);
   const [selectedTypes, setSelectedTypes] = useState<VehicleType[]>(trip.selectedVehicleTypes);
-  const [departureTime, setDepartureTime] = useState(trip.departureTime || '06:30');
+  const [departureTime, setDepartureTime] = useState(() => trip.departureTime || getCurrentTimeHHMM());
   const [offlineCache, setOfflineCache] = useState(true);
   const [setupError, setSetupError] = useState('');
 

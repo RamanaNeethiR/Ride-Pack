@@ -19,6 +19,7 @@ import type {
   VehicleType,
 } from '../types';
 import { generateJoinCode, haversineKm, isSunsetHours } from '../utils/geo';
+import { computeGpsSpeedKmh, getCurrentTimeHHMM, type GpsFix } from '../utils/clockAndSpeed';
 import { fetchRealRouteStops } from '../utils/routing';
 import { formatTelUri, getInviteUrl } from '../utils/safe';
 import { isCloudSyncConfigured, pullTripFromCloud, pushTripToCloud } from '../services/supabase';
@@ -75,6 +76,8 @@ interface TripContextValue {
   setIsSimulating: (sim: boolean) => void;
   useLiveGps: boolean;
   setUseLiveGps: (live: boolean) => void;
+  gpsStatus: 'acquiring' | 'locked' | 'unavailable' | 'off';
+  gpsAccuracyM: number | null;
   cloudSyncEnabled: boolean;
   focusedVehicleId: string | null;
   focusVehicleOnMap: (vehicleId: string | null) => void;
@@ -130,7 +133,11 @@ function loadStoredTrip(profile: UserProfile | null): TripState {
     if (raw) {
       const parsed = JSON.parse(raw) as TripState;
       if (parsed && parsed.vehicles?.length && parsed.members?.length) {
-        return parsed;
+        // Start with honest 0 km/h real speed instead of stale dummy speeds
+        return {
+          ...parsed,
+          vehicles: parsed.vehicles.map((v) => ({ ...v, speedKmh: 0 })),
+        };
       }
     }
   } catch {
@@ -171,8 +178,13 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isOffline, setIsOfflineRaw] = useState(() =>
     typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' ? !navigator.onLine : false
   );
-  const [isSimulating, setIsSimulating] = useState(true);
-  const [useLiveGps, setUseLiveGps] = useState(false);
+  // Default to REAL device GPS speed tracking (0 km/h when stationary, zero dummy 70+ km/h!)
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [useLiveGps, setUseLiveGps] = useState(true);
+  const [gpsStatus, setGpsStatus] = useState<'acquiring' | 'locked' | 'unavailable' | 'off'>('acquiring');
+  const [gpsAccuracyM, setGpsAccuracyM] = useState<number | null>(null);
+  const prevGpsFixRef = useRef<GpsFix | null>(null);
+  const hasMovedRef = useRef(false);
   const stoppedSinceRef = useRef<number | null>(null);
   const quotaWarnedRef = useRef(false);
   const cloudSyncEnabled = isCloudSyncConfigured();
@@ -382,31 +394,53 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.clearInterval(interval);
   }, [isSimulating, isOffline, useLiveGps]);
 
-  // Real phone GPS tracking via Geolocation API + auto stop detection (< 3 km/h for > 2 min)
+  // Real phone GPS tracking via Geolocation API + Google Maps-style accurate speed & auto stop detection
   useEffect(() => {
     if (!useLiveGps) {
       stoppedSinceRef.current = null;
+      prevGpsFixRef.current = null;
+      hasMovedRef.current = false;
+      setGpsStatus('off');
+      setGpsAccuracyM(null);
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      pushToast('GPS is not available on this device/browser', 'warning');
-      setUseLiveGps(false);
+      setGpsStatus('unavailable');
       return;
     }
 
+    setGpsStatus('acquiring');
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const { latitude, longitude, speed, heading } = pos.coords;
-        const speedKmh = speed !== null && speed >= 0 ? Math.round(speed * 3.6) : 0;
+        const { latitude, longitude, speed, heading, accuracy } = pos.coords;
+        const currFix: GpsFix = {
+          lat: latitude,
+          lng: longitude,
+          timestampMs: pos.timestamp || Date.now(),
+          accuracyM: accuracy,
+        };
+        const speedKmh = computeGpsSpeedKmh({
+          reportedSpeedMs: speed,
+          accuracyM: accuracy,
+          prevFix: prevGpsFixRef.current,
+          currFix,
+        });
+        prevGpsFixRef.current = currFix;
+        setGpsStatus('locked');
+        setGpsAccuracyM(typeof accuracy === 'number' ? Math.round(accuracy) : null);
 
-        if (speedKmh < 3) {
+        if (speedKmh >= 10) {
+          hasMovedRef.current = true;
+          stoppedSinceRef.current = null;
+        } else if (hasMovedRef.current && speedKmh < 3) {
           if (stoppedSinceRef.current === null) stoppedSinceRef.current = Date.now();
-        } else {
+        } else if (!hasMovedRef.current) {
           stoppedSinceRef.current = null;
         }
         const stoppedMins =
           stoppedSinceRef.current !== null ? Math.floor((Date.now() - stoppedSinceRef.current) / 60_000) : 0;
-        const autoStopped = stoppedMins >= 2;
+        // Only trigger unexpected-stop alert if user had already been moving >= 10 km/h
+        const autoStopped = hasMovedRef.current && stoppedMins >= 2;
 
         setTrip((prev) => {
           const coords = prev.customRoute?.coordinates ?? [];
@@ -432,7 +466,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     liveLng: longitude,
                     progress: bestDist < 120 ? progress : v.progress,
                     speedKmh,
-                    headingDeg: heading ?? v.headingDeg,
+                    headingDeg: typeof heading === 'number' && !Number.isNaN(heading) ? heading : v.headingDeg,
                     status: autoStopped ? 'stopped' : 'moving',
                     stopReason: autoStopped ? `Auto-detected stop (${stoppedMins}m stationary)` : undefined,
                     stoppedSinceMinutes: autoStopped ? stoppedMins : undefined,
@@ -442,15 +476,16 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           };
         });
       },
-      (err) => {
-        pushToast(`GPS error: ${err.message}. Using demo mode instead.`, 'warning');
-        setUseLiveGps(false);
+      () => {
+        // Keep vehicles honestly at 0 km/h instead of switching to fake 70+ km/h demo speeds!
+        setGpsStatus('unavailable');
+        setGpsAccuracyM(null);
       },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [useLiveGps, pushToast]);
+  }, [useLiveGps]);
 
   const toggleDarkMode = useCallback(() => {
     const next: ThemeMode = isDark ? 'light' : 'dark';
@@ -632,7 +667,12 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return { ...v, status: 'stopped' as VehicleStatus, speedKmh: 0, stopReason: 'Flat tyre alert' };
           }
           if (pingIcon === 'ok') {
-            return { ...v, status: 'moving' as VehicleStatus, speedKmh: v.cruiseSpeedKmh, stopReason: undefined };
+            return {
+              ...v,
+              status: 'moving' as VehicleStatus,
+              speedKmh: isSimulating && !useLiveGps ? v.cruiseSpeedKmh : 0,
+              stopReason: undefined,
+            };
           }
           return v;
         });
@@ -662,7 +702,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pushToast(`Quick-ping sent to pack: "${trimmed}"`, 'info');
       }
     },
-    [trip.vehicles, currentUser, isOffline, pushToast]
+    [trip.vehicles, currentUser, isOffline, isSimulating, useLiveGps, pushToast]
   );
 
   const toggleVehicleStatus = useCallback(
@@ -674,7 +714,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return {
             ...v,
             status: nextStatus,
-            speedKmh: nextStatus === 'moving' ? v.cruiseSpeedKmh : 0,
+            speedKmh: nextStatus === 'moving' ? (isSimulating && !useLiveGps ? v.cruiseSpeedKmh : 0) : 0,
             stopReason: nextStatus === 'moving' ? undefined : reason ?? 'Unexpected highway stop',
             stoppedSinceMinutes: nextStatus === 'moving' ? undefined : 1,
           };
@@ -683,7 +723,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       setDismissedAlertIds((prev) => prev.filter((id) => id !== vehicleId));
     },
-    []
+    [isSimulating, useLiveGps]
   );
 
   const signIn = useCallback(
@@ -1022,7 +1062,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           type: vType,
           driverId: `m-new-${i}`,
           progress: Math.max(0.08, 0.24 - i * 0.015),
-          speedKmh: vType === 'bike' ? 72 : 66,
+          speedKmh: 0,
           cruiseSpeedKmh: vType === 'bike' ? 72 : 66,
           status: 'moving',
           fuelRangeKm: vType === 'bike' ? 210 : 320,
@@ -1074,7 +1114,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         totalTravelers: countTravelers,
         totalVehicles: countVehicles,
         selectedVehicleTypes: types,
-        departureTime: input.departureTime || '06:30',
+        departureTime: input.departureTime || getCurrentTimeHHMM(),
         activeGroupStopId: matched.stops[0]?.id ?? null,
         hasActiveTrip: true,
         vehicles,
@@ -1175,6 +1215,8 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsSimulating,
     useLiveGps,
     setUseLiveGps,
+    gpsStatus,
+    gpsAccuracyM,
     cloudSyncEnabled,
     focusedVehicleId,
     focusVehicleOnMap,

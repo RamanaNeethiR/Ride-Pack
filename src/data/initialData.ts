@@ -1,4 +1,5 @@
 import type { TripState, UserProfile, VehicleType } from '../types';
+import { getCurrentTimeHHMM } from '../utils/clockAndSpeed';
 import { splitEqually } from '../utils/expenses';
 
 const ALL_MEMBER_IDS = ['m-aarav', 'm-priya', 'm-rahul', 'm-vikram', 'm-neha', 'm-kabir', 'm-ananya', 'm-rohan'];
@@ -28,7 +29,7 @@ export function createFreshTripState(profile?: UserProfile | null): TripState {
     totalTravelers: 1,
     totalVehicles: 1,
     selectedVehicleTypes: [vType],
-    departureTime: '06:30',
+    departureTime: getCurrentTimeHHMM(),
     activeGroupStopId: null,
     hasActiveTrip: false,
     lastSyncedAt: new Date().toISOString(),
@@ -88,7 +89,7 @@ export function createInitialTripState(): TripState {
     totalTravelers: 8,
     totalVehicles: 5,
     selectedVehicleTypes: ['bike', 'car', 'suv'],
-    departureTime: '06:30',
+    departureTime: getCurrentTimeHHMM(),
     activeGroupStopId: 'stop-bp-mandya',
     hasActiveTrip: true,
     lastSyncedAt: new Date(now - 8_000).toISOString(),

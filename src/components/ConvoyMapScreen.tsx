@@ -34,6 +34,7 @@ import {
   formatTimeShort,
   interpolatePolyline,
 } from '../utils/geo';
+import { formatDeviceClock, formatEtaFromNow } from '../utils/clockAndSpeed';
 import { escapeHtml } from '../utils/safe';
 import { AvatarPickerModal, MemberAvatar } from './AvatarPickerModal';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
@@ -86,6 +87,8 @@ export const ConvoyMapScreen: React.FC = () => {
     setIsSimulating,
     useLiveGps,
     setUseLiveGps,
+    gpsStatus,
+    gpsAccuracyM,
     sheetSnap,
     setSheetSnap,
     focusedVehicleId,
@@ -100,6 +103,13 @@ export const ConvoyMapScreen: React.FC = () => {
   } = useTrip();
 
   const [avatarEditingMemberId, setAvatarEditingMemberId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Sync device clock in real time (ticks every 10 seconds so ETA & clock stay accurate)
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -148,14 +158,14 @@ export const ConvoyMapScreen: React.FC = () => {
   }, [myVehicle?.progress, route.totalDistanceKm]);
 
   const etaMinutes = useMemo(() => {
-    const avgSpeed = Math.max(48, myVehicle?.cruiseSpeedKmh ?? 64);
-    return Math.max(5, Math.round((distRemainingKm / avgSpeed) * 60));
-  }, [distRemainingKm, myVehicle?.cruiseSpeedKmh]);
+    // Use real average moving speed when riding >= 10 km/h, else road-route average estimate
+    const liveSpd = myVehicle?.speedKmh ?? 0;
+    const avgSpeed = liveSpd >= 10 ? liveSpd : Math.max(45, route.totalDistanceKm / Math.max(0.5, route.estimatedMinutes / 60));
+    return Math.max(1, Math.round((distRemainingKm / avgSpeed) * 60));
+  }, [distRemainingKm, myVehicle?.speedKmh, route.totalDistanceKm, route.estimatedMinutes]);
 
-  const etaClockLabel = useMemo(() => {
-    const etaDate = new Date(Date.now() + etaMinutes * 60_000);
-    return etaDate.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
-  }, [etaMinutes]);
+  const deviceClockLabel = useMemo(() => formatDeviceClock(new Date(nowMs)), [nowMs]);
+  const etaClockLabel = useMemo(() => formatEtaFromNow(etaMinutes, nowMs), [etaMinutes, nowMs]);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -423,16 +433,16 @@ export const ConvoyMapScreen: React.FC = () => {
             </div>
             <div className="text-left min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-mono-num text-[14px] font-bold leading-none">{etaClockLabel}</span>
+                <span className="font-mono-num text-[14px] font-bold leading-none">ETA {etaClockLabel}</span>
                 <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 leading-none">
                   ({formatDuration(etaMinutes)})
                 </span>
               </div>
               <div className="text-[11px] rp-muted font-medium truncate leading-tight mt-0.5 flex items-center gap-1">
+                <span className="font-mono-num font-semibold rp-secondary">{deviceClockLabel}</span>
+                <span>•</span>
                 <span className="font-mono-num font-semibold rp-secondary">{distRemainingKm} km</span>
                 <span>left</span>
-                <span>•</span>
-                <span className="truncate">{route.endShort}</span>
               </div>
             </div>
           </button>
@@ -538,20 +548,28 @@ export const ConvoyMapScreen: React.FC = () => {
           <Crosshair className="w-5 h-5 text-blue-600 dark:text-blue-400" />
         </button>
         <button
-          onClick={() => setUseLiveGps(!useLiveGps)}
+          onClick={() => {
+            const next = !useLiveGps;
+            setUseLiveGps(next);
+            if (next) setIsSimulating(false);
+          }}
           className={`glass-pill w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer hover:scale-105 transition ${
             useLiveGps ? 'ring-2 ring-emerald-500 bg-emerald-500/20' : ''
           }`}
           aria-label={useLiveGps ? 'Using real phone GPS' : 'Switch to real phone GPS'}
-          title={useLiveGps ? 'Real GPS Active (tap for demo mode)' : 'Use Real Phone GPS'}
+          title={useLiveGps ? 'Real GPS Active' : 'Enable Real Phone GPS'}
         >
           <Navigation className={`w-5 h-5 ${useLiveGps ? 'text-emerald-500' : 'text-slate-600 dark:text-slate-300'}`} />
         </button>
         <button
-          onClick={() => setIsSimulating(!isSimulating)}
+          onClick={() => {
+            const nextSim = !isSimulating;
+            setIsSimulating(nextSim);
+            if (nextSim) setUseLiveGps(false);
+          }}
           className="glass-pill w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer hover:scale-105 transition"
-          aria-label={isSimulating ? 'Pause live movement' : 'Resume live movement'}
-          title={isSimulating ? 'Pause live feed' : 'Resume live feed'}
+          aria-label={isSimulating ? 'Pause demo simulation' : 'Start demo simulation'}
+          title={isSimulating ? 'Pause demo sim' : 'Start demo sim (testing)'}
         >
           {isSimulating ? (
             <Pause className="w-5 h-5 text-orange-500" />
@@ -570,6 +588,55 @@ export const ConvoyMapScreen: React.FC = () => {
           </button>
         )}
       </div>
+
+      {/* Floating Google Maps-Style Live Speedometer Badge */}
+      {sheetSnap !== 'full' && !selectedVehicle && (
+        <div
+          className={`absolute left-3 z-[380] transition-all duration-300 ${
+            sheetSnap === 'peek' ? 'bottom-[108px]' : 'bottom-[46%]'
+          }`}
+        >
+          <div className="glass-pill rounded-2xl px-3 py-2 flex items-center gap-2.5 shadow-lg">
+            <div className="flex flex-col items-center leading-none pr-2 border-r rp-border">
+              <span className="font-mono-num text-[22px] font-extrabold tracking-tight">
+                {Math.round(myVehicle?.speedKmh ?? 0)}
+              </span>
+              <span className="text-[9px] font-bold uppercase tracking-wider rp-muted mt-0.5">km/h</span>
+            </div>
+            <div className="leading-tight">
+              <div className="text-[11px] font-bold flex items-center gap-1">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isSimulating
+                      ? 'bg-orange-500'
+                      : gpsStatus === 'locked'
+                        ? 'bg-emerald-500'
+                        : gpsStatus === 'acquiring'
+                          ? 'bg-amber-400 animate-pulse'
+                          : 'bg-slate-400'
+                  }`}
+                />
+                {isSimulating
+                  ? 'Demo Sim'
+                  : gpsStatus === 'locked'
+                    ? 'Live GPS'
+                    : gpsStatus === 'acquiring'
+                      ? 'GPS Locking…'
+                      : 'GPS Off'}
+              </div>
+              <div className="text-[10px] rp-muted font-medium">
+                {isSimulating
+                  ? 'Simulated feed'
+                  : gpsStatus === 'locked' && gpsAccuracyM !== null
+                    ? `±${gpsAccuracyM}m accuracy`
+                    : (myVehicle?.speedKmh ?? 0) === 0
+                      ? 'Stationary'
+                      : 'Moving'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Selected Vehicle Quick Callout */}
       {selectedVehicle && sheetSnap !== 'full' && (
