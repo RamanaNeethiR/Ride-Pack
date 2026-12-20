@@ -1,0 +1,250 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-surface: #f4f6fa;
+  --bg-card: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #edf1f7;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --border-subtle: #e2e8f0;
+  --accent-brand: #f97316;
+  --accent-brand-hover: #ea580c;
+  --accent-car: #2563eb;
+  --accent-suv: #0d9488;
+  --accent-bike: #f97316;
+  --accent-danger: #ef4444;
+  --accent-warn: #f59e0b;
+  --accent-ok: #10b981;
+  --shadow-float: 0 10px 30px -10px rgba(15, 23, 42, 0.2), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+}
+
+.dark {
+  --bg-surface: #090e17;
+  --bg-card: #121a28;
+  --bg-elevated: #172133;
+  --bg-subtle: #1c273b;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --border-subtle: #233047;
+  --accent-brand: #fb923c;
+  --accent-brand-hover: #f97316;
+  --shadow-float: 0 12px 36px -8px rgba(0, 0, 0, 0.65), 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-overflow-scrolling: touch;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Prevent iOS Safari auto-zoom on input focus across all iPhones */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Touch targets & safe area helpers (iPhone notch / Dynamic Island & Android gesture bars) */
+.tap-target {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
+}
+
+.pt-safe {
+  padding-top: max(env(safe-area-inset-top, 0px), 12px);
+}
+
+.px-safe {
+  padding-left: max(env(safe-area-inset-left, 0px), 0px);
+  padding-right: max(env(safe-area-inset-right, 0px), 0px);
+}
+
+/* Subtle horizontal scrollbar hide */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Custom thin scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+/* Leaflet overrides for clean mobile UX */
+.leaflet-container {
+  font-family: 'Inter', sans-serif !important;
+  background: var(--bg-subtle) !important;
+  z-index: 1;
+}
+
+.leaflet-control-attribution {
+  font-size: 9px !important;
+  opacity: 0.6;
+  background: rgba(255, 255, 255, 0.65) !important;
+  backdrop-filter: blur(4px);
+}
+.dark .leaflet-control-attribution {
+  background: rgba(9, 14, 23, 0.65) !important;
+  color: #94a3b8 !important;
+}
+.dark .leaflet-control-attribution a {
+  color: #cbd5e1 !important;
+}
+
+.leaflet-control-zoom {
+  display: none !important;
+}
+
+/* Smooth high-contrast night ride styling for OSM tiles */
+.dark .ridepack-osm-tiles {
+  filter: invert(96%) hue-rotate(180deg) brightness(86%) contrast(94%) saturate(70%);
+}
+
+/* Marker animations */
+@keyframes pulseRing {
+  0% {
+    transform: translate(-50%, -50%) scale(0.85);
+    opacity: 0.9;
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+
+.stop-pulse-ring {
+  animation: pulseRing 1.7s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+@keyframes slideDownBanner {
+  from {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-slide-down {
+  animation: slideDownBanner 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes gentleBounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+/* Frosted glass card */
+.glass-pill {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: var(--shadow-float);
+}
+
+.dark .glass-pill {
+  background: rgba(18, 26, 40, 0.88);
+  border: 1px solid rgba(51, 65, 85, 0.72);
+}
+
+/* Remove default leaflet div icon border/bg */
+.ridepack-div-icon {
+  background: transparent !important;
+  border: none !important;
+}
+
+.rp-surface {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+.rp-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+.rp-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+.rp-subtle {
+  background-color: var(--bg-subtle);
+}
+.rp-muted {
+  color: var(--text-muted);
+}
+.rp-secondary {
+  color: var(--text-secondary);
+}
+.rp-border {
+  border-color: var(--border-subtle);
+}
