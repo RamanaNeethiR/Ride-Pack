@@ -72,13 +72,20 @@ export const CrewScreen: React.FC = () => {
         {userProfile && (
           <section className="rp-card rounded-[24px] p-3.5 shadow-sm flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
-                Signed In Rider
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                  Signed In Rider
+                </div>
+                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-emerald-500/14 text-emerald-700 dark:text-emerald-300">
+                  Verified • {userProfile.authMethod === 'gmail' ? 'Gmail' : 'Phone'}
+                </span>
               </div>
               <div className="text-[15px] font-extrabold truncate">{userProfile.name}</div>
-              <div className="text-[11px] rp-muted font-mono-num flex items-center gap-1.5">
-                <Phone className="w-3 h-3" /> {userProfile.phone}
-              </div>
+              {userProfile.phone && (
+                <div className="text-[11px] rp-muted font-mono-num flex items-center gap-1.5">
+                  <Phone className="w-3 h-3" /> {userProfile.phone}
+                </div>
+              )}
               {userProfile.email && (
                 <div className="text-[11px] rp-muted flex items-center gap-1.5 truncate">
                   <Mail className="w-3 h-3 shrink-0" /> <span className="truncate">{userProfile.email}</span>

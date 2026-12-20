@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   DownloadCloud,
+  Loader2,
   MapPin,
   MessageCircle,
   Minus,
@@ -19,10 +20,16 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { PLACE_SUGGESTIONS, ROUTE_TEMPLATES, findMatchingRoute } from '../data/routes';
+import { ROUTE_TEMPLATES } from '../data/routes';
 import { useTrip } from '../store/TripContext';
-import type { VehicleType } from '../types';
+import type { RouteTemplate, VehicleType } from '../types';
 import { formatDuration } from '../utils/geo';
+import {
+  type GeoPlace,
+  resolveDynamicRoute,
+  searchOfflineCities,
+  searchPlacesLive,
+} from '../utils/routing';
 import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 interface InviteModalProps {
@@ -164,11 +171,23 @@ const InviteModal: React.FC<InviteModalProps> = ({
 };
 
 export const TripSetupScreen: React.FC = () => {
-  const { trip, userProfile, createTrip, startFreshTrip, setActiveScreen, resetDemoTrip, pushToast } = useTrip();
+  const {
+    trip,
+    route,
+    userProfile,
+    createTrip,
+    updateLiveRoute,
+    startFreshTrip,
+    setActiveScreen,
+    resetDemoTrip,
+    pushToast,
+  } = useTrip();
 
   const [step, setStep] = useState<1 | 2>(1);
   const [startPoint, setStartPoint] = useState(trip.startPoint);
   const [endPoint, setEndPoint] = useState(trip.endPoint);
+  const [startPlaceHint, setStartPlaceHint] = useState<GeoPlace | null>(null);
+  const [endPlaceHint, setEndPlaceHint] = useState<GeoPlace | null>(null);
   const [tripName, setTripName] = useState(trip.tripName);
   const [totalTravelers, setTotalTravelers] = useState(trip.totalTravelers);
   const [totalVehicles, setTotalVehicles] = useState(trip.totalVehicles);
@@ -176,6 +195,12 @@ export const TripSetupScreen: React.FC = () => {
   const [departureTime, setDepartureTime] = useState(trip.departureTime || '06:30');
   const [offlineCache, setOfflineCache] = useState(true);
   const [setupError, setSetupError] = useState('');
+
+  // Real-time place autocomplete & route calculation state
+  const [startSuggestions, setStartSuggestions] = useState<GeoPlace[]>(() => searchOfflineCities('', 6));
+  const [endSuggestions, setEndSuggestions] = useState<GeoPlace[]>(() => searchOfflineCities('', 6));
+  const [liveRoute, setLiveRoute] = useState<RouteTemplate | null>(trip.customRoute ?? null);
+  const [isRouting, setIsRouting] = useState(false);
 
   // Keep fields synced whenever a fresh trip reset occurs
   useEffect(() => {
@@ -186,7 +211,12 @@ export const TripSetupScreen: React.FC = () => {
     setTotalVehicles(trip.totalVehicles);
     setSelectedTypes(trip.selectedVehicleTypes);
     setSetupError('');
-  }, [trip.tripId, trip.startPoint, trip.endPoint, trip.tripName, trip.totalTravelers, trip.totalVehicles, trip.selectedVehicleTypes]);
+    if (!trip.hasActiveTrip && !trip.startPoint && !trip.endPoint) {
+      setLiveRoute(null);
+      setStartPlaceHint(null);
+      setEndPlaceHint(null);
+    }
+  }, [trip.tripId]);
 
   const [activeAutocomplete, setActiveAutocomplete] = useState<'start' | 'end' | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -195,13 +225,57 @@ export const TripSetupScreen: React.FC = () => {
     inviteUrl: `https://ridepack.app/join/${trip.joinCode}`,
   });
 
-  const matchedRoute = useMemo(() => findMatchingRoute(startPoint, endPoint), [startPoint, endPoint]);
+  // Live geocoding suggestions for Start Point
+  useEffect(() => {
+    if (activeAutocomplete !== 'start') return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchPlacesLive(startPoint, ctrl.signal).then(setStartSuggestions).catch(() => {});
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [startPoint, activeAutocomplete]);
 
-  const suggestionsFor = (query: string) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return PLACE_SUGGESTIONS.slice(0, 6);
-    return PLACE_SUGGESTIONS.filter((p) => p.toLowerCase().includes(q)).slice(0, 6);
-  };
+  // Live geocoding suggestions for End Point
+  useEffect(() => {
+    if (activeAutocomplete !== 'end') return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchPlacesLive(endPoint, ctrl.signal).then(setEndSuggestions).catch(() => {});
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [endPoint, activeAutocomplete]);
+
+  // Real-time road route calculation whenever Start or End changes!
+  useEffect(() => {
+    const s = startPoint.trim();
+    const e = endPoint.trim();
+    if (s.length < 2 || e.length < 2 || s.toLowerCase() === e.toLowerCase()) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setIsRouting(true);
+      const resolved = await resolveDynamicRoute(s, e, startPlaceHint, endPlaceHint);
+      if (cancelled) return;
+      setIsRouting(false);
+      if (resolved) {
+        setLiveRoute(resolved);
+        updateLiveRoute(resolved);
+      }
+    }, 420);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [startPoint, endPoint, startPlaceHint, endPlaceHint, updateLiveRoute]);
+
+  const matchedRoute = useMemo<RouteTemplate>(() => liveRoute ?? route, [liveRoute, route]);
 
   const toggleVehicleType = (type: VehicleType) => {
     setSelectedTypes((prev) => {
@@ -225,7 +299,7 @@ export const TripSetupScreen: React.FC = () => {
     });
   };
 
-  const handleCreateTrip = () => {
+  const handleCreateTrip = async () => {
     if (!startPoint.trim() || !endPoint.trim()) {
       setSetupError('Please enter both a Start Point and an End Point (or tap a popular route above).');
       setStep(1);
@@ -233,14 +307,20 @@ export const TripSetupScreen: React.FC = () => {
       return;
     }
     setSetupError('');
+    setIsRouting(true);
+    const resolved =
+      (await resolveDynamicRoute(startPoint, endPoint, startPlaceHint, endPlaceHint)) ?? matchedRoute;
+    setIsRouting(false);
+    setLiveRoute(resolved);
     const res = createTrip({
-      tripName: tripName.trim() || `${matchedRoute.startShort} → ${matchedRoute.endShort}`,
-      startPoint,
-      endPoint,
+      tripName: tripName.trim() || `${resolved.startShort} → ${resolved.endShort}`,
+      startPoint: resolved.startName,
+      endPoint: resolved.endName,
       totalTravelers,
       totalVehicles,
       selectedVehicleTypes: selectedTypes,
       departureTime,
+      resolvedRoute: resolved,
     });
     setInvitePayload(res);
     setInviteOpen(true);
@@ -249,9 +329,15 @@ export const TripSetupScreen: React.FC = () => {
   const applyPreset = (routeId: string) => {
     const r = ROUTE_TEMPLATES.find((x) => x.id === routeId);
     if (!r) return;
+    const first = r.coordinates[0];
+    const last = r.coordinates[r.coordinates.length - 1];
+    setStartPlaceHint({ name: r.startName, shortName: r.startShort, lat: first.lat, lng: first.lng });
+    setEndPlaceHint({ name: r.endName, shortName: r.endShort, lat: last.lat, lng: last.lng });
     setStartPoint(r.startName);
     setEndPoint(r.endName);
     setTripName(`${r.startShort} → ${r.endShort} Pack Run`);
+    setLiveRoute(r);
+    updateLiveRoute(r);
     setActiveAutocomplete(null);
   };
 
@@ -336,27 +422,35 @@ export const TripSetupScreen: React.FC = () => {
                   <input
                     type="text"
                     value={startPoint}
-                    onFocus={() => setActiveAutocomplete('start')}
-                    onBlur={() => window.setTimeout(() => setActiveAutocomplete(null), 160)}
-                    onChange={(e) => setStartPoint(e.target.value)}
-                    placeholder="Where is the pack starting?"
+                    onFocus={() => {
+                      setActiveAutocomplete('start');
+                      setStartSuggestions(searchOfflineCities(startPoint, 6));
+                    }}
+                    onBlur={() => window.setTimeout(() => setActiveAutocomplete(null), 180)}
+                    onChange={(e) => {
+                      setStartPoint(e.target.value);
+                      setStartPlaceHint(null);
+                    }}
+                    placeholder="Any city or town (e.g., Hyderabad)"
                     className="w-full min-h-[50px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
                   />
                 </div>
                 {activeAutocomplete === 'start' && (
                   <div className="mt-1.5 rounded-2xl rp-elevated shadow-xl border rp-border overflow-hidden">
-                    {suggestionsFor(startPoint).map((place) => (
+                    {startSuggestions.map((place) => (
                       <button
-                        key={place}
+                        type="button"
+                        key={`${place.name}-${place.lat}`}
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          setStartPoint(place);
+                          setStartPoint(place.name);
+                          setStartPlaceHint(place);
                           setActiveAutocomplete(null);
                         }}
                         className="w-full min-h-[44px] px-3.5 text-left text-sm font-medium hover:bg-orange-500/10 flex items-center gap-2 border-b last:border-b-0 rp-border cursor-pointer"
                       >
                         <MapPin className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                        <span className="truncate">{place}</span>
+                        <span className="truncate">{place.name}</span>
                       </button>
                     ))}
                   </div>
@@ -372,27 +466,35 @@ export const TripSetupScreen: React.FC = () => {
                   <input
                     type="text"
                     value={endPoint}
-                    onFocus={() => setActiveAutocomplete('end')}
-                    onBlur={() => window.setTimeout(() => setActiveAutocomplete(null), 160)}
-                    onChange={(e) => setEndPoint(e.target.value)}
-                    placeholder="Where are you headed?"
+                    onFocus={() => {
+                      setActiveAutocomplete('end');
+                      setEndSuggestions(searchOfflineCities(endPoint, 6));
+                    }}
+                    onBlur={() => window.setTimeout(() => setActiveAutocomplete(null), 180)}
+                    onChange={(e) => {
+                      setEndPoint(e.target.value);
+                      setEndPlaceHint(null);
+                    }}
+                    placeholder="Any destination (e.g., Goa, Ooty)"
                     className="w-full min-h-[50px] pl-10 pr-4 rounded-2xl rp-subtle border rp-border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-orange-500"
                   />
                 </div>
                 {activeAutocomplete === 'end' && (
                   <div className="mt-1.5 rounded-2xl rp-elevated shadow-xl border rp-border overflow-hidden">
-                    {suggestionsFor(endPoint).map((place) => (
+                    {endSuggestions.map((place) => (
                       <button
-                        key={place}
+                        type="button"
+                        key={`${place.name}-${place.lat}`}
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          setEndPoint(place);
+                          setEndPoint(place.name);
+                          setEndPlaceHint(place);
                           setActiveAutocomplete(null);
                         }}
                         className="w-full min-h-[44px] px-3.5 text-left text-sm font-medium hover:bg-orange-500/10 flex items-center gap-2 border-b last:border-b-0 rp-border cursor-pointer"
                       >
                         <Navigation className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                        <span className="truncate">{place}</span>
+                        <span className="truncate">{place.name}</span>
                       </button>
                     ))}
                   </div>
@@ -405,15 +507,24 @@ export const TripSetupScreen: React.FC = () => {
                 </div>
               )}
 
-              <div className="rounded-2xl bg-blue-500/8 dark:bg-blue-500/12 border border-blue-500/20 px-3 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-semibold text-blue-700 dark:text-blue-300 truncate">
-                  {startPoint.trim() && endPoint.trim()
-                    ? matchedRoute.highway
-                    : 'Type your route or pick a popular preset above'}
-                </span>
-                {startPoint.trim() && endPoint.trim() && (
-                  <span className="font-mono-num font-bold text-blue-700 dark:text-blue-300 shrink-0 ml-2">
-                    {matchedRoute.totalDistanceKm} km • {formatDuration(matchedRoute.estimatedMinutes)}
+              <div className="rounded-2xl bg-blue-500/8 dark:bg-blue-500/12 border border-blue-500/20 px-3 py-2.5 flex items-center justify-between text-xs gap-2">
+                {isRouting ? (
+                  <span className="font-semibold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    Calculating live road route on map...
+                  </span>
+                ) : liveRoute && startPoint.trim() && endPoint.trim() ? (
+                  <>
+                    <span className="font-semibold text-blue-700 dark:text-blue-300 truncate">
+                      {liveRoute.startShort} → {liveRoute.endShort} • {liveRoute.highway}
+                    </span>
+                    <span className="font-mono-num font-bold text-blue-700 dark:text-blue-300 shrink-0">
+                      {liveRoute.totalDistanceKm} km • {formatDuration(liveRoute.estimatedMinutes)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="font-semibold text-blue-700 dark:text-blue-300 truncate">
+                    Enter any Start &amp; End city to plot live road route
                   </span>
                 )}
               </div>

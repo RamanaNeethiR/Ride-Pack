@@ -135,7 +135,9 @@ export interface TimelineEvent {
 
 export interface UserProfile {
   name: string;
-  phone: string;
+  authMethod: 'gmail' | 'phone';
+  verified: boolean;
+  phone?: string;
   email?: string;
   emergencyContactName?: string;
   emergencyContactPhone?: string;
@@ -149,6 +151,7 @@ export interface TripState {
   tripName: string;
   joinCode: string;
   routeId: string;
+  customRoute?: RouteTemplate;
   startPoint: string;
   endPoint: string;
   totalTravelers: number;

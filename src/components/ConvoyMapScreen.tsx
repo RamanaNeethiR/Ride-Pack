@@ -243,7 +243,16 @@ export const ConvoyMapScreen: React.FC = () => {
       L.marker([activeGroupStop.location.lat, activeGroupStop.location.lng], { icon: stopIcon }).addTo(layer);
     }
 
-    hasFittedInitialRef.current = false;
+    // Fit the map camera to the full active route whenever the route changes
+    if (latLngs.length >= 2) {
+      map.fitBounds(L.latLngBounds(latLngs).pad(0.18), {
+        paddingTopLeft: [24, 110],
+        paddingBottomRight: [24, 240],
+        maxZoom: 12,
+        animate: true,
+      });
+    }
+    hasFittedInitialRef.current = true;
   }, [route, activeGroupStop, isDark]);
 
   // Update animated vehicle markers

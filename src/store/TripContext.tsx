@@ -21,7 +21,7 @@ import type {
 import { generateJoinCode, isSunsetHours } from '../utils/geo';
 
 const STORAGE_KEY = 'ridepack_state_v2';
-const USER_KEY = 'ridepack_user_v1';
+const USER_KEY = 'ridepack_user_v2';
 const THEME_KEY = 'ridepack_theme_v1';
 
 interface NewExpenseInput {
@@ -43,6 +43,7 @@ interface NewTripInput {
   totalVehicles: number;
   selectedVehicleTypes: VehicleType[];
   departureTime: string;
+  resolvedRoute?: RouteTemplate | null;
 }
 
 interface TripContextValue {
@@ -50,6 +51,7 @@ interface TripContextValue {
   signIn: (profile: UserProfile) => void;
   signOut: () => void;
   startFreshTrip: () => void;
+  updateLiveRoute: (nextRoute: RouteTemplate) => void;
   trip: TripState;
   route: RouteTemplate;
   currentUser: Member;
@@ -92,7 +94,11 @@ function loadStoredUser(): UserProfile | null {
     const raw = localStorage.getItem(USER_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as UserProfile;
-      if (parsed && parsed.name?.trim() && parsed.phone?.trim()) {
+      const validAuth =
+        parsed?.verified === true &&
+        ((parsed.authMethod === 'gmail' && Boolean(parsed.email?.trim())) ||
+          (parsed.authMethod === 'phone' && Boolean(parsed.phone?.trim())));
+      if (parsed && parsed.name?.trim() && validAuth) {
         return parsed;
       }
     }
@@ -219,8 +225,11 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [trip]);
 
   const route = useMemo<RouteTemplate>(() => {
+    if (trip.customRoute && trip.customRoute.coordinates?.length >= 2) {
+      return trip.customRoute;
+    }
     return ROUTE_TEMPLATES.find((r) => r.id === trip.routeId) ?? ROUTE_TEMPLATES[0];
-  }, [trip.routeId]);
+  }, [trip.customRoute, trip.routeId]);
 
   const currentUser = useMemo<Member>(() => {
     return trip.members.find((m) => m.isCurrentUser) ?? trip.members[0];
@@ -289,7 +298,9 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!isSimulating || isOffline) return;
     const interval = window.setInterval(() => {
       setTrip((prev) => {
-        const totalKm = (ROUTE_TEMPLATES.find((r) => r.id === prev.routeId) ?? ROUTE_TEMPLATES[0]).totalDistanceKm;
+        const totalKm =
+          prev.customRoute?.totalDistanceKm ??
+          (ROUTE_TEMPLATES.find((r) => r.id === prev.routeId) ?? ROUTE_TEMPLATES[0]).totalDistanceKm;
         const nextVehicles = prev.vehicles.map((v) => {
           if (v.status !== 'moving') return v;
           // Gentle speed fluctuation
@@ -545,11 +556,12 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const cleaned: UserProfile = {
         ...profile,
         name: profile.name.trim(),
-        phone: profile.phone.trim(),
-        email: profile.email?.trim() || undefined,
+        phone: profile.phone?.trim() || undefined,
+        email: profile.email?.trim().toLowerCase() || undefined,
         emergencyContactName: profile.emergencyContactName?.trim() || undefined,
         emergencyContactPhone: profile.emergencyContactPhone?.trim() || undefined,
         defaultVehicleName: profile.defaultVehicleName?.trim() || undefined,
+        verified: true,
         signedInAt: new Date().toISOString(),
       };
       // Start fresh on Trip Setup right after login
@@ -563,6 +575,20 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [pushToast]
   );
+
+  const updateLiveRoute = useCallback((nextRoute: RouteTemplate) => {
+    setTrip((prev) => ({
+      ...prev,
+      routeId: nextRoute.id,
+      customRoute: nextRoute,
+      startPoint: nextRoute.startName,
+      endPoint: nextRoute.endName,
+      activeGroupStopId:
+        prev.activeGroupStopId && nextRoute.stops.some((s) => s.id === prev.activeGroupStopId)
+          ? prev.activeGroupStopId
+          : nextRoute.stops[0]?.id ?? null,
+    }));
+  }, []);
 
   const signOut = useCallback(() => {
     setUserProfile(null);
@@ -591,7 +617,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const createTrip = useCallback(
     (input: NewTripInput) => {
-      const matched = findMatchingRoute(input.startPoint, input.endPoint);
+      const matched = input.resolvedRoute ?? findMatchingRoute(input.startPoint, input.endPoint);
       const joinCode = generateJoinCode();
       const types: VehicleType[] = input.selectedVehicleTypes.length ? input.selectedVehicleTypes : ['bike', 'car'];
 
@@ -664,6 +690,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tripName: input.tripName.trim() || `${matched.startShort} → ${matched.endShort} Pack Run`,
         joinCode,
         routeId: matched.id,
+        customRoute: matched,
         startPoint: input.startPoint.trim() || matched.startName,
         endPoint: input.endPoint.trim() || matched.endName,
         totalTravelers: countTravelers,
@@ -743,6 +770,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     signIn,
     signOut,
     startFreshTrip,
+    updateLiveRoute,
     trip,
     route,
     currentUser,
