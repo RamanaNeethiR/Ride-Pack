@@ -7,9 +7,12 @@ import {
   CloudOff,
   Crosshair,
   Fuel,
+  LogOut,
+  Mail,
   Moon,
   Phone,
   Share2,
+  ShieldCheck,
   Signal,
   SignalLow,
   Sun,
@@ -23,6 +26,8 @@ import { VEHICLE_META, VehicleIcon } from './VehicleBadge';
 
 export const CrewScreen: React.FC = () => {
   const {
+    userProfile,
+    signOut,
     trip,
     route,
     isOffline,
@@ -63,6 +68,43 @@ export const CrewScreen: React.FC = () => {
       </header>
 
       <main className="flex-1 overflow-y-auto thin-scroll px-4 py-3.5 space-y-3.5 pb-8">
+        {/* Logged-in Rider Profile Card */}
+        {userProfile && (
+          <section className="rp-card rounded-[24px] p-3.5 shadow-sm flex items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
+                Signed In Rider
+              </div>
+              <div className="text-[15px] font-extrabold truncate">{userProfile.name}</div>
+              <div className="text-[11px] rp-muted font-mono-num flex items-center gap-1.5">
+                <Phone className="w-3 h-3" /> {userProfile.phone}
+              </div>
+              {userProfile.email && (
+                <div className="text-[11px] rp-muted flex items-center gap-1.5 truncate">
+                  <Mail className="w-3 h-3 shrink-0" /> <span className="truncate">{userProfile.email}</span>
+                </div>
+              )}
+              {(userProfile.emergencyContactName || userProfile.emergencyContactPhone) && (
+                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1.5 pt-0.5">
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    SOS: {userProfile.emergencyContactName || 'Contact'}{' '}
+                    {userProfile.emergencyContactPhone ? `(${userProfile.emergencyContactPhone})` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={signOut}
+              className="min-h-[42px] px-3 rounded-xl bg-red-500/10 hover:bg-red-500/18 text-red-600 dark:text-red-400 border border-red-500/25 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition"
+              title="Sign out and start fresh"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
+          </section>
+        )}
+
         {/* Low Battery Alert Callout */}
         {lowBatteryMembers.length > 0 && (
           <div className="rounded-2xl bg-amber-500/14 dark:bg-amber-500/18 border border-amber-500/35 p-3 flex items-start gap-2.5">

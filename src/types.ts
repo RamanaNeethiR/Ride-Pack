@@ -133,6 +133,17 @@ export interface TimelineEvent {
   kind: 'start' | 'waypoint' | 'alert' | 'fuel' | 'info' | 'destination';
 }
 
+export interface UserProfile {
+  name: string;
+  phone: string;
+  email?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  defaultVehicleType: VehicleType;
+  defaultVehicleName?: string;
+  signedInAt: string;
+}
+
 export interface TripState {
   tripId: string;
   tripName: string;
@@ -145,6 +156,7 @@ export interface TripState {
   selectedVehicleTypes: VehicleType[];
   departureTime: string;
   activeGroupStopId: string | null;
+  hasActiveTrip?: boolean;
   vehicles: Vehicle[];
   members: Member[];
   expenses: Expense[];

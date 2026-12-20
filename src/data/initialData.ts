@@ -1,7 +1,76 @@
-import type { TripState } from '../types';
+import type { TripState, UserProfile, VehicleType } from '../types';
 import { splitEqually } from '../utils/expenses';
 
 const ALL_MEMBER_IDS = ['m-aarav', 'm-priya', 'm-rahul', 'm-vikram', 'm-neha', 'm-kabir', 'm-ananya', 'm-rohan'];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ME';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+export function createFreshTripState(profile?: UserProfile | null): TripState {
+  const vType: VehicleType = profile?.defaultVehicleType ?? 'bike';
+  const defaultLabel =
+    profile?.defaultVehicleName?.trim() || (vType === 'bike' ? 'My Bike' : vType === 'suv' ? 'My SUV' : 'My Car');
+  const prefix = vType === 'suv' ? 'SUV' : vType === 'car' ? 'Car' : 'Bike';
+  const userName = profile?.name?.trim() || 'Rider';
+  const userPhone = profile?.phone?.trim() || '';
+
+  return {
+    tripId: `trip-fresh-${Date.now()}`,
+    tripName: '',
+    joinCode: '',
+    routeId: 'blr-coorg',
+    startPoint: '',
+    endPoint: '',
+    totalTravelers: 1,
+    totalVehicles: 1,
+    selectedVehicleTypes: [vType],
+    departureTime: '06:30',
+    activeGroupStopId: null,
+    hasActiveTrip: false,
+    lastSyncedAt: new Date().toISOString(),
+    members: [
+      {
+        id: 'm-self',
+        name: userName,
+        phone: userPhone,
+        avatarInitials: getInitials(userName),
+        avatarColor: '#f97316',
+        role: 'host',
+        vehicleId: 'v-self',
+        batteryPct: 92,
+        lastSyncSecondsAgo: 2,
+        signalStrength: 'strong',
+        isCurrentUser: true,
+      },
+    ],
+    vehicles: [
+      {
+        id: 'v-self',
+        name: `${prefix} 1 – ${defaultLabel}`,
+        shortLabel: defaultLabel,
+        plate: 'READY',
+        type: vType,
+        driverId: 'm-self',
+        progress: 0.05,
+        speedKmh: 0,
+        cruiseSpeedKmh: vType === 'bike' ? 70 : 65,
+        status: 'moving',
+        fuelRangeKm: vType === 'bike' ? 240 : 380,
+        fuelPct: 90,
+        headingDeg: 240,
+        isCurrentUserVehicle: true,
+      },
+    ],
+    expenses: [],
+    settledPayments: [],
+    messages: [],
+    timeline: [],
+  };
+}
 
 export function createInitialTripState(): TripState {
   const now = Date.now();
@@ -19,6 +88,7 @@ export function createInitialTripState(): TripState {
     selectedVehicleTypes: ['bike', 'car', 'suv'],
     departureTime: '06:30',
     activeGroupStopId: 'stop-bp-mandya',
+    hasActiveTrip: true,
     lastSyncedAt: new Date(now - 8_000).toISOString(),
     members: [
       {

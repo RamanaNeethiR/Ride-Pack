@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { createInitialTripState } from '../data/initialData';
+import { createFreshTripState, createInitialTripState } from '../data/initialData';
 import { findMatchingRoute, ROUTE_TEMPLATES } from '../data/routes';
 import type {
   ChatMessage,
@@ -13,13 +13,15 @@ import type {
   ThemeMode,
   ToastItem,
   TripState,
+  UserProfile,
   Vehicle,
   VehicleStatus,
   VehicleType,
 } from '../types';
 import { generateJoinCode, isSunsetHours } from '../utils/geo';
 
-const STORAGE_KEY = 'ridepack_state_v1';
+const STORAGE_KEY = 'ridepack_state_v2';
+const USER_KEY = 'ridepack_user_v1';
 const THEME_KEY = 'ridepack_theme_v1';
 
 interface NewExpenseInput {
@@ -44,6 +46,10 @@ interface NewTripInput {
 }
 
 interface TripContextValue {
+  userProfile: UserProfile | null;
+  signIn: (profile: UserProfile) => void;
+  signOut: () => void;
+  startFreshTrip: () => void;
   trip: TripState;
   route: RouteTemplate;
   currentUser: Member;
@@ -81,7 +87,22 @@ interface TripContextValue {
 
 const TripContext = createContext<TripContextValue | null>(null);
 
-function loadStoredTrip(): TripState {
+function loadStoredUser(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as UserProfile;
+      if (parsed && parsed.name?.trim() && parsed.phone?.trim()) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore corrupted storage
+  }
+  return null;
+}
+
+function loadStoredTrip(profile: UserProfile | null): TripState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -93,7 +114,7 @@ function loadStoredTrip(): TripState {
   } catch {
     // ignore corrupted storage
   }
-  return createInitialTripState();
+  return createFreshTripState(profile);
 }
 
 function loadStoredTheme(): ThemeMode {
@@ -138,8 +159,13 @@ const VEHICLE_PRESETS: Record<VehicleType, string[]> = {
 };
 
 export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [trip, setTrip] = useState<TripState>(loadStoredTrip);
-  const [activeScreen, setActiveScreen] = useState<ScreenId>('map');
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(loadStoredUser);
+  const [trip, setTrip] = useState<TripState>(() => loadStoredTrip(loadStoredUser()));
+  const [activeScreen, setActiveScreen] = useState<ScreenId>(() => {
+    const user = loadStoredUser();
+    const initialTrip = loadStoredTrip(user);
+    return initialTrip.hasActiveTrip ? 'map' : 'setup';
+  });
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [themeMode, setThemeMode] = useState<ThemeMode>(loadStoredTheme);
   const [isOffline, setIsOfflineRaw] = useState(false);
@@ -169,6 +195,19 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore
     }
   }, [isDark, themeMode]);
+
+  // Persist user profile locally
+  useEffect(() => {
+    try {
+      if (userProfile) {
+        localStorage.setItem(USER_KEY, JSON.stringify(userProfile));
+      } else {
+        localStorage.removeItem(USER_KEY);
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [userProfile]);
 
   // Persist trip locally for offline-first resilience
   useEffect(() => {
@@ -501,6 +540,55 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
+  const signIn = useCallback(
+    (profile: UserProfile) => {
+      const cleaned: UserProfile = {
+        ...profile,
+        name: profile.name.trim(),
+        phone: profile.phone.trim(),
+        email: profile.email?.trim() || undefined,
+        emergencyContactName: profile.emergencyContactName?.trim() || undefined,
+        emergencyContactPhone: profile.emergencyContactPhone?.trim() || undefined,
+        defaultVehicleName: profile.defaultVehicleName?.trim() || undefined,
+        signedInAt: new Date().toISOString(),
+      };
+      // Start fresh on Trip Setup right after login
+      setUserProfile(cleaned);
+      setTrip(createFreshTripState(cleaned));
+      setDismissedAlertIds([]);
+      setFocusedVehicleId(null);
+      setIsOfflineRaw(false);
+      setActiveScreen('setup');
+      pushToast(`Welcome, ${cleaned.name}! Set up your new trip.`, 'success');
+    },
+    [pushToast]
+  );
+
+  const signOut = useCallback(() => {
+    setUserProfile(null);
+    setTrip(createFreshTripState(null));
+    setDismissedAlertIds([]);
+    setFocusedVehicleId(null);
+    setIsOfflineRaw(false);
+    setActiveScreen('setup');
+    try {
+      localStorage.removeItem(USER_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    pushToast('Signed out — ready for a fresh login', 'info');
+  }, [pushToast]);
+
+  const startFreshTrip = useCallback(() => {
+    setTrip(createFreshTripState(userProfile));
+    setDismissedAlertIds([]);
+    setFocusedVehicleId(null);
+    setIsOfflineRaw(false);
+    setActiveScreen('setup');
+    pushToast('Started a fresh trip setup', 'info');
+  }, [userProfile, pushToast]);
+
   const createTrip = useCallback(
     (input: NewTripInput) => {
       const matched = findMatchingRoute(input.startPoint, input.endPoint);
@@ -510,13 +598,16 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const countVehicles = Math.max(1, Math.min(12, input.totalVehicles));
       const countTravelers = Math.max(countVehicles, Math.min(30, input.totalTravelers));
 
-      // Build vehicles cycling through selected types
+      // Build vehicles cycling through selected types; keep logged-in user's vehicle as #1
       const typeCounters: Record<VehicleType, number> = { bike: 0, car: 0, suv: 0 };
       const vehicles: Vehicle[] = Array.from({ length: countVehicles }, (_, i) => {
-        const vType = types[i % types.length];
+        const vType = i === 0 && userProfile ? userProfile.defaultVehicleType : types[i % types.length];
         typeCounters[vType] += 1;
         const presets = VEHICLE_PRESETS[vType];
-        const shortLabel = presets[(typeCounters[vType] - 1) % presets.length];
+        const shortLabel =
+          i === 0 && userProfile?.defaultVehicleName?.trim()
+            ? userProfile.defaultVehicleName.trim()
+            : presets[(typeCounters[vType] - 1) % presets.length];
         const prefix = vType === 'suv' ? 'SUV' : vType === 'car' ? 'Car' : 'Bike';
         return {
           id: `v-${vType}-${typeCounters[vType]}`,
@@ -525,7 +616,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
           plate: `KA 0${(i % 9) + 1} RP ${1040 + i * 73}`,
           type: vType,
           driverId: `m-new-${i}`,
-          progress: 0.24 - i * 0.015,
+          progress: Math.max(0.08, 0.24 - i * 0.015),
           speedKmh: vType === 'bike' ? 72 : 66,
           cruiseSpeedKmh: vType === 'bike' ? 72 : 66,
           status: 'moving',
@@ -536,20 +627,31 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       });
 
-      // Distribute travelers across vehicles
+      // Distribute travelers across vehicles; keep logged-in user as host (#1)
       const members: Member[] = Array.from({ length: countTravelers }, (_, i) => {
         const v = vehicles[i % vehicles.length];
         const isDriver = i < vehicles.length;
-        const name = SAMPLE_NAMES[i % SAMPLE_NAMES.length];
+        const name = i === 0 && userProfile?.name ? userProfile.name : SAMPLE_NAMES[(i + 1) % SAMPLE_NAMES.length];
+        const phone =
+          i === 0 && userProfile?.phone
+            ? userProfile.phone
+            : `+91 98450 ${String(10000 + i * 1317).slice(0, 5)}`;
+        const initials = name
+          .trim()
+          .split(/\s+/)
+          .map((p) => p[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase();
         return {
           id: `m-new-${i}`,
           name,
-          phone: `+91 98450 ${String(10000 + i * 1317).slice(0, 5)}`,
-          avatarInitials: name.slice(0, 2).toUpperCase(),
-          avatarColor: AVATAR_COLORS[i % AVATAR_COLORS.length],
+          phone,
+          avatarInitials: initials || 'RP',
+          avatarColor: i === 0 ? '#f97316' : AVATAR_COLORS[i % AVATAR_COLORS.length],
           role: i === 0 ? 'host' : isDriver ? (v.type === 'bike' ? 'rider' : 'driver') : 'passenger',
           vehicleId: v.id,
-          batteryPct: Math.max(18, 96 - i * 7),
+          batteryPct: Math.max(24, 96 - i * 7),
           lastSyncSecondsAgo: i === 0 ? 2 : 5 + i * 4,
           signalStrength: 'strong',
           isCurrentUser: i === 0,
@@ -569,6 +671,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         selectedVehicleTypes: types,
         departureTime: input.departureTime || '06:30',
         activeGroupStopId: matched.stops[0]?.id ?? null,
+        hasActiveTrip: true,
         vehicles,
         members,
         expenses: [],
@@ -589,7 +692,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
             id: `tl-${Date.now()}`,
             timeLabel: nowStr,
             title: `Trip created: ${matched.startShort} → ${matched.endShort}`,
-            subtitle: `${countVehicles} vehicles • ${countTravelers} travelers • Route cached`,
+            subtitle: `${countVehicles} vehicle${countVehicles > 1 ? 's' : ''} • ${countTravelers} traveler${countTravelers > 1 ? 's' : ''} • Route cached`,
             kind: 'start',
           },
         ],
@@ -605,7 +708,7 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
         inviteUrl: `https://ridepack.app/join/${joinCode}`,
       };
     },
-    [pushToast]
+    [pushToast, userProfile]
   );
 
   const resetDemoTrip = useCallback(() => {
@@ -636,6 +739,10 @@ export const TripProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const value: TripContextValue = {
+    userProfile,
+    signIn,
+    signOut,
+    startFreshTrip,
     trip,
     route,
     currentUser,

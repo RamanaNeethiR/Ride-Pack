@@ -164,7 +164,7 @@ const InviteModal: React.FC<InviteModalProps> = ({
 };
 
 export const TripSetupScreen: React.FC = () => {
-  const { trip, createTrip, setActiveScreen, resetDemoTrip } = useTrip();
+  const { trip, userProfile, createTrip, startFreshTrip, setActiveScreen, resetDemoTrip, pushToast } = useTrip();
 
   const [step, setStep] = useState<1 | 2>(1);
   const [startPoint, setStartPoint] = useState(trip.startPoint);
@@ -175,6 +175,18 @@ export const TripSetupScreen: React.FC = () => {
   const [selectedTypes, setSelectedTypes] = useState<VehicleType[]>(trip.selectedVehicleTypes);
   const [departureTime, setDepartureTime] = useState(trip.departureTime || '06:30');
   const [offlineCache, setOfflineCache] = useState(true);
+  const [setupError, setSetupError] = useState('');
+
+  // Keep fields synced whenever a fresh trip reset occurs
+  useEffect(() => {
+    setStartPoint(trip.startPoint);
+    setEndPoint(trip.endPoint);
+    setTripName(trip.tripName);
+    setTotalTravelers(trip.totalTravelers);
+    setTotalVehicles(trip.totalVehicles);
+    setSelectedTypes(trip.selectedVehicleTypes);
+    setSetupError('');
+  }, [trip.tripId, trip.startPoint, trip.endPoint, trip.tripName, trip.totalTravelers, trip.totalVehicles, trip.selectedVehicleTypes]);
 
   const [activeAutocomplete, setActiveAutocomplete] = useState<'start' | 'end' | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -214,6 +226,13 @@ export const TripSetupScreen: React.FC = () => {
   };
 
   const handleCreateTrip = () => {
+    if (!startPoint.trim() || !endPoint.trim()) {
+      setSetupError('Please enter both a Start Point and an End Point (or tap a popular route above).');
+      setStep(1);
+      pushToast('Enter Start & End points to create your trip', 'warning');
+      return;
+    }
+    setSetupError('');
     const res = createTrip({
       tripName: tripName.trim() || `${matchedRoute.startShort} → ${matchedRoute.endShort}`,
       startPoint,
@@ -243,18 +262,24 @@ export const TripSetupScreen: React.FC = () => {
         <div className="flex items-center justify-between gap-2 mb-3">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400">
-              Host Flow • Step {step} of 2
+              {userProfile ? `Hi ${userProfile.name} • ` : ''}Step {step} of 2
             </div>
             <h1 className="text-xl font-extrabold tracking-tight">Plan Your Convoy</h1>
           </div>
-          <button
-            onClick={() => setInviteOpen(true)}
-            className="min-h-[44px] px-3 rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-90"
-            title="Show current trip invite QR"
-          >
-            <QrCode className="w-4 h-4 text-orange-500" />
-            <span className="font-mono-num">{trip.joinCode}</span>
-          </button>
+          {trip.hasActiveTrip && trip.joinCode ? (
+            <button
+              onClick={() => setInviteOpen(true)}
+              className="min-h-[44px] px-3 rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:opacity-90"
+              title="Show current trip invite QR"
+            >
+              <QrCode className="w-4 h-4 text-orange-500" />
+              <span className="font-mono-num">{trip.joinCode}</span>
+            </button>
+          ) : (
+            <span className="min-h-[36px] px-2.5 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25 text-[11px] font-bold inline-flex items-center">
+              Fresh Trip
+            </span>
+          )}
         </div>
 
         {/* Clean Progress Bar */}
@@ -374,11 +399,23 @@ export const TripSetupScreen: React.FC = () => {
                 )}
               </div>
 
+              {setupError && (
+                <div className="rounded-xl bg-red-500/12 border border-red-500/35 px-3 py-2 text-xs font-bold text-red-600 dark:text-red-400">
+                  {setupError}
+                </div>
+              )}
+
               <div className="rounded-2xl bg-blue-500/8 dark:bg-blue-500/12 border border-blue-500/20 px-3 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-semibold text-blue-700 dark:text-blue-300 truncate">{matchedRoute.highway}</span>
-                <span className="font-mono-num font-bold text-blue-700 dark:text-blue-300 shrink-0 ml-2">
-                  {matchedRoute.totalDistanceKm} km • {formatDuration(matchedRoute.estimatedMinutes)}
+                <span className="font-semibold text-blue-700 dark:text-blue-300 truncate">
+                  {startPoint.trim() && endPoint.trim()
+                    ? matchedRoute.highway
+                    : 'Type your route or pick a popular preset above'}
                 </span>
+                {startPoint.trim() && endPoint.trim() && (
+                  <span className="font-mono-num font-bold text-blue-700 dark:text-blue-300 shrink-0 ml-2">
+                    {matchedRoute.totalDistanceKm} km • {formatDuration(matchedRoute.estimatedMinutes)}
+                  </span>
+                )}
               </div>
             </section>
 
@@ -568,15 +605,26 @@ export const TripSetupScreen: React.FC = () => {
               <p className="text-[11px] rp-muted">
                 Tip: Want to jump back to the live Bengaluru → Coorg sample pack with pre-logged expenses?
               </p>
-              <button
-                onClick={() => {
-                  resetDemoTrip();
-                  setActiveScreen('map');
-                }}
-                className="min-h-[44px] w-full rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Restore Demo Convoy
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => {
+                    startFreshTrip();
+                    setStep(1);
+                  }}
+                  className="min-h-[44px] w-full rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Start Fresh
+                </button>
+                <button
+                  onClick={() => {
+                    resetDemoTrip();
+                    setActiveScreen('map');
+                  }}
+                  className="min-h-[44px] w-full rounded-xl bg-orange-500/12 text-orange-700 dark:text-orange-300 border border-orange-500/25 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Load Demo
+                </button>
+              </div>
             </section>
           </>
         )}

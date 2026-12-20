@@ -4,13 +4,14 @@ import { BottomNav } from './components/BottomNav';
 import { ConvoyMapScreen } from './components/ConvoyMapScreen';
 import { CrewScreen } from './components/CrewScreen';
 import { ExpensesScreen } from './components/ExpensesScreen';
+import { LoginScreen } from './components/LoginScreen';
 import { PitStopsScreen } from './components/PitStopsScreen';
 import { ToastStack } from './components/Toast';
 import { TripSetupScreen } from './components/TripSetupScreen';
 import { TripProvider, useTrip } from './store/TripContext';
 
 const AppShell: React.FC = () => {
-  const { activeScreen, trip, route } = useTrip();
+  const { userProfile, activeScreen, trip, route } = useTrip();
   const [fullWidth, setFullWidth] = useState(false);
 
   return (
@@ -32,7 +33,11 @@ const AppShell: React.FC = () => {
               RidePack
             </span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-2 font-medium">
-              {route.startShort} → {route.endShort} • {trip.joinCode}
+              {userProfile && trip.hasActiveTrip
+                ? `${route.startShort} → ${route.endShort} • ${trip.joinCode}`
+                : userProfile
+                  ? `Hi, ${userProfile.name} • Fresh Setup`
+                  : 'Rider Login'}
             </span>
           </div>
         </div>
@@ -54,15 +59,21 @@ const AppShell: React.FC = () => {
             : 'h-full md:h-[min(860px,calc(100dvh-64px))] md:max-w-[430px] md:rounded-[36px] md:border-[6px] md:border-slate-900 dark:md:border-slate-800 md:shadow-[0_28px_70px_-16px_rgba(15,23,42,0.45)]'
         }`}
       >
-        <div className="flex-1 min-h-0 overflow-hidden relative">
-          {activeScreen === 'map' && <ConvoyMapScreen />}
-          {activeScreen === 'stops' && <PitStopsScreen />}
-          {activeScreen === 'expenses' && <ExpensesScreen />}
-          {activeScreen === 'crew' && <CrewScreen />}
-          {activeScreen === 'setup' && <TripSetupScreen />}
-        </div>
+        {!userProfile ? (
+          <LoginScreen />
+        ) : (
+          <>
+            <div className="flex-1 min-h-0 overflow-hidden relative">
+              {activeScreen === 'map' && <ConvoyMapScreen />}
+              {activeScreen === 'stops' && <PitStopsScreen />}
+              {activeScreen === 'expenses' && <ExpensesScreen />}
+              {activeScreen === 'crew' && <CrewScreen />}
+              {activeScreen === 'setup' && <TripSetupScreen />}
+            </div>
 
-        <BottomNav />
+            <BottomNav />
+          </>
+        )}
       </div>
 
       <ToastStack />

@@ -731,6 +731,11 @@ export const ConvoyMapScreen: React.FC = () => {
                 {fullTab === 'chat' ? (
                   <div className="space-y-2">
                     <div className="space-y-2 max-h-[200px] overflow-y-auto thin-scroll pr-1">
+                      {trip.messages.length === 0 && (
+                        <div className="rp-subtle rounded-2xl p-3 text-center text-xs rp-muted">
+                          No messages yet. Send a quick ping or say hi to your pack!
+                        </div>
+                      )}
                       {trip.messages.map((msg) => {
                         const isMine = msg.senderId === currentUser.id;
                         return (
@@ -778,6 +783,11 @@ export const ConvoyMapScreen: React.FC = () => {
                   </div>
                 ) : (
                   <div className="space-y-2.5 pl-1">
+                    {trip.timeline.length === 0 && (
+                      <div className="rp-subtle rounded-2xl p-3 text-center text-xs rp-muted">
+                        Your trip timeline will populate as you set stops and send pings.
+                      </div>
+                    )}
                     {trip.timeline.map((ev) => {
                       const dotColor =
                         ev.kind === 'alert'
