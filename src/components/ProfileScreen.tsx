@@ -67,7 +67,7 @@ export const ProfileScreen: React.FC = () => {
   return (
     <div className="h-full flex flex-col rp-surface overflow-y-auto thin-scroll pb-6">
       {/* Top Profile Banner */}
-      <header className="px-4 pt-safe pb-4 bg-gradient-to-br from-[#141c2c] via-[#0f172a] to-orange-950/50 border-b rp-border space-y-4">
+      <header className="px-4 pt-safe pb-4 bg-gradient-to-br from-[#141c2c] via-[#0f172a] to-orange-950/70 text-white border-b border-slate-800 space-y-4">
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
             Rider Profile
@@ -100,24 +100,24 @@ export const ProfileScreen: React.FC = () => {
             </span>
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-extrabold leading-tight truncate">{userProfile?.name || 'Rider'}</h1>
+            <h1 className="text-xl font-extrabold leading-tight truncate text-white">{userProfile?.name || 'Rider'}</h1>
             <div className="text-xs text-orange-400 font-semibold">{username || '@rider'}</div>
-            <div className="text-[11px] rp-muted mt-0.5">Joined {joinedLabel}</div>
+            <div className="text-[11px] text-slate-300 mt-0.5">Joined {joinedLabel}</div>
           </div>
         </div>
 
-        <p className="text-xs rp-secondary leading-relaxed">{bio}</p>
+        <p className="text-xs text-slate-200 leading-relaxed">{bio}</p>
 
         {/* Followers / Following + Buttons */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-4 text-xs">
-            <span><strong className="font-mono-num text-sm">{followingCount}</strong> <span className="rp-muted">Following</span></span>
-            <span><strong className="font-mono-num text-sm">{followersCount}</strong> <span className="rp-muted">Followers</span></span>
+          <div className="flex items-center gap-4 text-xs text-white">
+            <span><strong className="font-mono-num text-sm">{followingCount}</strong> <span className="text-slate-300">Following</span></span>
+            <span><strong className="font-mono-num text-sm">{followersCount}</strong> <span className="text-slate-300">Followers</span></span>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               onClick={handleShareProfile}
-              className="min-h-[38px] px-3 rounded-xl rp-subtle border rp-border text-xs font-bold flex items-center gap-1 cursor-pointer"
+              className="min-h-[38px] px-3 rounded-xl bg-white/12 border border-white/20 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" /> Share
             </button>

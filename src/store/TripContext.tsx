@@ -27,7 +27,7 @@ import { isCloudSyncConfigured, pullTripFromCloud, pushTripToCloud } from '../se
 
 const STORAGE_KEY = 'ridepack_state_v2';
 const USER_KEY = 'ridepack_user_v2';
-const THEME_KEY = 'ridepack_theme_v1';
+const THEME_KEY = 'ridepack_theme_v2';
 
 interface NewExpenseInput {
   title: string;

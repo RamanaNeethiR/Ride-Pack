@@ -706,13 +706,13 @@ export const RideHubScreen: React.FC = () => {
   // DEFAULT HUB PHASE
   return (
     <div className="h-full flex flex-col rp-surface overflow-y-auto thin-scroll">
-      <header className="px-4 pt-safe pb-4 bg-gradient-to-br from-[#141c2c] via-[#0f172a] to-orange-950/50 border-b rp-border">
+      <header className="px-4 pt-safe pb-4 bg-gradient-to-br from-[#141c2c] via-[#0f172a] to-orange-950/70 text-white border-b border-slate-800">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider text-orange-400">
               RidePack Convoy
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight">Group Ride Hub</h1>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white">Group Ride Hub</h1>
           </div>
           <MemberAvatar
             member={{
@@ -726,7 +726,7 @@ export const RideHubScreen: React.FC = () => {
             onClick={() => setActiveScreen('profile')}
           />
         </div>
-        <p className="text-xs rp-muted mt-1.5">
+        <p className="text-xs text-slate-300 mt-1.5">
           Create a convoy room, share your <span className="font-mono-num text-orange-400 font-bold">MOTO-XXXX</span> code, and ride together live.
         </p>
       </header>
